@@ -101,7 +101,7 @@ class ToolTextFormatTest {
         val r = clipLines("a\nb\n")
         assertEquals(2, r.totalLines)
         assertFalse(r.clipped)
-        assertEquals(2, clipLines((1..20).joinToString("\n") { "$it" } + "\n").totalLines)
+        assertEquals(20, clipLines((1..20).joinToString("\n") { "$it" } + "\n").totalLines)
     }
 
     @Test
@@ -119,8 +119,7 @@ class ToolTextFormatTest {
     @Test
     fun clipLines_multilineArgs_clipped() {
         val args = prettyJson(
-            "{\"action\":\"shell\",\"params\":{\"command\":\"" +
-                (1..25).joinToString(";") { "echo $it" } + "\"}}",
+            "{" + (1..25).joinToString(",") { "\"k$it\":$it" } + "}",
         )
         val r = clipLines(args, 20)
         assertTrue(r.clipped)
