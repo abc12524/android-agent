@@ -36,13 +36,14 @@ class ToolRegistry(context: Context) {
 
     init {
         // 注册工具族（每个族通过 action 参数分发子操作）+ skill 调用入口 + 远程 skill 仓库
-        // + work_state（todo/摘要）+ compress_context（交接压缩）
+        // + work_state（todo/摘要）+ compress_context（交接压缩）+ ask_user（向用户提问）
         register(SystemTool())
         register(PhoneTool(context, this))
         register(SkillTool(context))
         register(SkillHubTool(context))
         register(WorkStateTool(context, this))
         register(CompressContextTool(context, this))
+        register(AskUserTool(this))
     }
 
     fun register(tool: Tool) {

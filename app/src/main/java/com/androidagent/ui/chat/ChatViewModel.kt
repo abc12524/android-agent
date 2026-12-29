@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.androidagent.data.AppPreferences
 import com.androidagent.data.Billing
+import com.androidagent.data.ask.AskUserBridge
 import com.androidagent.data.db.AppDatabase
 import com.androidagent.data.api.DeepSeekClient
 import com.androidagent.data.model.ChatSession
@@ -130,6 +131,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** 切换到指定会话 */
     fun switchToSession(sessionId: String) {
         if (sessionId == currentSessionId || uiState.isLoading) return
+        // 切换会话时如有挂起的 ask_user 提问请求，按取消处理，避免工具栏永久挂起
+        AskUserBridge.cancelIfOtherSession(sessionId)
         currentSessionId = sessionId
         isSessionReady = true
         uiState = uiState.copy(messages = emptyList(), todoItems = emptyList(), error = null, sessionId = sessionId)
@@ -139,6 +142,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** 创建新对话 */
     fun startNewSession() {
         if (uiState.isLoading) return
+        AskUserBridge.cancel()
         viewModelScope.launch {
             val newId = engine.createSession()
             currentSessionId = newId

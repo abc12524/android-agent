@@ -12,6 +12,8 @@ object SummaryOps {
     const val SUMMARY_PAGE_CHARS = 8000
     const val SOURCE_COMPRESS = "compress"
     const val SOURCE_EDIT = "edit"
+    /** 本地确定性摘要兜底压缩（未调用 compress_context 时由引擎自动生成） */
+    const val SOURCE_LOCAL = "local"
 
     sealed class EditResult {
         data class Ok(val content: String, val changedAt: Int) : EditResult()

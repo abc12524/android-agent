@@ -9,9 +9,9 @@
 - AI 可自主调用设备上的工具完成任务
 - 对话历史持久化（Room 本地数据库）
 
-### 🛠️ 工具集（6 个大工具，两段式调用）
+### 🛠️ 工具集（7 个大工具，两段式调用）
 
-对外暴露 6 个大工具，子工具用 `action` 指定，调用参数只有 `{ action, params }`：
+对外暴露 7 个大工具：除 `ask_user` 使用原生参数（见下方 schema）外，其余大工具的子工具用 `action` 指定，调用参数只有 `{ action, params }`：
 
 | 大工具 | 子工具 |
 |------|------|
@@ -21,6 +21,7 @@
 | `skill_hub` | `list` / `install` / `update` / `disable` / `enable` / `remove` —— 从远程仓库（GitHub / Gitea）查看 / 下载 / 更新 / 启停 / 卸载 skill |
 | `work_state` | `todo_list` / `todo_add` / `todo_update` / `summary_get` / `summary_edit` —— 会话待办（`#N` 短编号）与可编辑摘要版本（乐观锁 `base_version`，不压缩上下文） |
 | `compress_context` | 交接文档：`content` / `path` 至少一个；保存不可变摘要新版本并请求压缩当前上下文 |
+| `ask_user` | 向用户提问并返回选择：单问题 `question` + `options`，多问题 `questions` 数组，选项可带 `next` 分支追问；`answer` / `answers` 可直接回填答案而不弹 UI；App 内以终端风格弹窗展示（默认项标记、自定义输入、取消返回 `cancelled`） |
 
 SSH 为原生 JSch 实现（一个 `ssh` 子工具覆盖执行 / 上传 / 下载；内置 Python 无 paramiko）；
 延时等待 / 对象存储 / OpenViking 读写通过 skill 提供（`wait` / `objstore` / `ov`）。
@@ -56,7 +57,7 @@ SSH 为原生 JSch 实现（一个 `ssh` 子工具覆盖执行 / 上传 / 下载
 ### 📦 上下文压缩与工作状态
 - **工具调用轮次**：设置「最大工具调用轮次」为 `0` 表示不限制（仅靠模型停止调用工具结束），不注入轮次上限告警
 - **上下文水位**：以最近一次 API 响应的 `promptTokens + completionTokens` 估算占用；达到软水位（默认 30%）注入 `<context_budget>` 提醒模型调用 `compress_context`，水位再涨 repeat step（默认 10%）才重复提醒
-- **硬水位（默认 50%）**：先确定性保头保尾裁剪超长 tool 结果（跳过 `work_state` / `compress_context` 结果，不写 DB），裁剪后仍超水位则注入 `<context_hard_watermark>` 指令；模型未配合时由本地确定性摘要兜底（最多 1 次）并告警，不会另起独立摘要请求
+- **硬水位（默认 50%）**：先确定性保头保尾裁剪超长 tool 结果（跳过 `work_state` / `compress_context` 结果，不写 DB），裁剪后仍超水位则注入 `<context_hard_watermark>` 指令；模型未配合时由本地确定性摘要兜底（最多 1 次），兜底结果同样落库固定（写 `summary_versions` 新版本 `source=local`、落库 `<history>` 并更新会话固定摘要版本）并注入 `<context_auto_compressed>` 告警，不会另起独立摘要请求
 - **压缩重建**：`system` + `<history>` 摘要块 + 最近完整消息单元（不拆 assistant `tool_calls` 与 tool 结果；孤儿 tool 丢弃；旧 todo 快照块丢弃后按最新 todo 重新附加）+ 当前 todo 快照；会话固定摘要落库为 `inject_user` 消息，重开 App 后只加载固定摘要后的消息
 - **todo 与可编辑摘要**：`work_state` 维护会话 todo（短编号 `#N`，状态 pending / in_progress / done / cancelled，不硬删除，修改需 `base_version`；todo 变更后自动注入 `<todo version="N">` 快照块，仅列进行中/待处理，带项数与字符预算）与不可变摘要版本（`summary_edit` 支持唯一匹配局部替换或追加，生成新版本）
 - **设置 → 功能与提示词** 新增「上下文压缩」分组可调窗口、软/硬水位、保留消息数与工具结果截断预算

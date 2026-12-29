@@ -9,8 +9,10 @@ import com.androidagent.data.api.DeepSeekClient.StreamEvent
 import com.androidagent.data.db.AppDatabase
 import com.androidagent.data.model.ChatSession
 import com.androidagent.data.model.Message
+import com.androidagent.data.model.SummaryVersion
 import com.androidagent.data.memory.Recall
 import com.androidagent.data.memory.RecallEngine
+import com.androidagent.data.todo.SummaryOps
 import com.androidagent.data.todo.TodoBlock
 import com.androidagent.data.tools.ToolRegistry
 import com.google.gson.Gson
@@ -27,7 +29,8 @@ class ChatEngine(private val context: Context) {
     companion object {
         /** 固定的系统提示词（不再提供设置项，每次请求统一置顶） */
         const val SYSTEM_PROMPT =
-            "你是运行在android-agent应用上的AI助手，可读写应用空间为:/data/user/0/com.androidagent/files/，使用中文回答用户问题。"
+            "你是运行在android-agent应用上的AI助手，可读写应用空间为:/data/user/0/com.androidagent/files/，使用中文回答用户问题。" +
+                "需要用户做选择或补充信息时调用 ask_user（不要只在正文里提问）；todo 与摘要用 work_state 维护；上下文过长时调用 compress_context。"
         private const val TAG = "ChatEngine"
     }
 
@@ -683,15 +686,24 @@ class ChatEngine(private val context: Context) {
                 if (state.localCompressCount < ContextCompression.CONTEXT_LOCAL_COMPRESS_MAX_RETRIES) {
                     val localSummary = ContextCompression.buildLocalSummary(messages, snap)
                     if (localSummary.isNotBlank()) {
+                        val beforeCount = messages.size
+                        // 本地兜底同样落库固定：写摘要新版本（source=local）+ <history> 注入消息 +
+                        // 更新会话 summaryVersion / pinnedSummaryVersion / pinnedSummaryMessageId，
+                        // 否则下一轮从 DB 重建历史时会丢失压缩效果。
+                        persistLocalSummary(sessionId, localSummary, insertedIds, allNewMessages)
                         applyCompressionInMemory(sessionId, messages, localSummary, insertedIds, allNewMessages)
                         state.localCompressCount++
                         state.hardReminded = false
-                        Log.w(
-                            TAG,
-                            "<context_budget> 上下文达到硬水位（${ContextCompression.formatPercent(snap.percent)}），" +
-                                "模型未调用 compress_context，已由本地确定性摘要兜底压缩" +
-                                "（第 ${state.localCompressCount} 次）"
+                        val reason = "上下文达到硬水位（${ContextCompression.formatPercent(snap.percent)}），" +
+                            "模型未调用 compress_context，已由本地确定性摘要兜底压缩" +
+                            "（第 ${state.localCompressCount} 次）"
+                        // 告警注入（UI 可见、重放给模型），避免静默兜底
+                        persistInjected(
+                            sessionId,
+                            ContextCompression.buildLocalCompressedNotice(reason, beforeCount, messages.size),
+                            messages, insertedIds, allNewMessages
                         )
+                        Log.w(TAG, "<context_budget> $reason")
                         return true
                     }
                 } else {
@@ -754,6 +766,46 @@ class ChatEngine(private val context: Context) {
         messages.clear()
         messages.addAll(rebuilt)
         attachTodoBlockIfNeeded(sessionId, messages, insertedIds, allNewMessages)
+    }
+
+    /**
+     * 本地确定性摘要兜底落库固定（与 CompressContextTool 一致）：
+     * 写不可变摘要新版本（source=local）→ 把 <history> 摘要落库为 inject_user →
+     * 更新会话 summaryVersion 与 pinnedSummaryVersion/pinnedSummaryMessageId。
+     * 返回新摘要版本号。
+     */
+    private suspend fun persistLocalSummary(
+        sessionId: String,
+        summaryText: String,
+        insertedIds: MutableList<Long>,
+        allNewMessages: MutableList<Message>
+    ): Int {
+        val prevVersion = db.summaryDao().maxVersion(sessionId)
+        val version = prevVersion + 1
+        val now = System.currentTimeMillis()
+        db.summaryDao().insert(
+            SummaryVersion(
+                sessionId = sessionId,
+                version = version,
+                content = summaryText,
+                baseVersion = prevVersion,
+                source = SummaryOps.SOURCE_LOCAL,
+                createdAt = now
+            )
+        )
+        val historyBlock = ContextCompression.buildHistoryMessage(summaryText)
+        val entity = Message(
+            sessionId = sessionId,
+            role = Message.ROLE_INJECT,
+            content = historyBlock,
+            timestamp = now
+        )
+        val msgId = db.messageDao().insert(entity)
+        insertedIds.add(msgId)
+        allNewMessages.add(entity.copy(id = msgId))
+        db.sessionDao().updateSummaryVersion(sessionId, version)
+        db.sessionDao().updatePinnedSummary(sessionId, version, msgId)
+        return version
     }
 
     /** 每次 todo 变更后（以及轮开始/压缩重建后）把当前 <todo version=N> 快照落库为 inject_user 并追加到本轮消息。 */

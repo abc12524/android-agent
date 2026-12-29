@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- 新增原生工具 `ask_user`（静态 schema，原生参数）：支持单问题 `question` + `options`、多问题
+  `questions` 数组（同层最多 12 个、整棵树最多 40 个、分支 `next` 最多 4 层、每问题最多 20 个选项）、
+  `answer` / `answers` 回填答案不弹 UI；App 内以终端风格弹窗展示（header / 问题正文 / 选项与
+  `description` / 默认项标记 / 自定义输入 / 取消返回 `cancelled`）
+- SYSTEM_PROMPT 增加静态指引：需要选择或补充信息时调用 `ask_user`，todo/摘要用 `work_state`，上下文过长用 `compress_context`
+- 本地确定性摘要兜底压缩改为落库固定：写 `summary_versions` 新版本（`source=local`）、把 `<history>`
+  落库为 `inject_user` 并更新会话固定摘要版本，再注入 `<context_auto_compressed>` 告警；下一轮从 DB
+  重建历史不再丢失压缩效果
 - 工具集扩展为 6 个大工具：新增 `work_state`（`todo_list` / `todo_add` / `todo_update` /
   `summary_get` / `summary_edit`，todo 短编号 `#N`、乐观锁 `base_version`、不可变摘要版本）与
   `compress_context`（交接摘要保存并请求压缩当前上下文）；`skill_hub` 新增 `update` 子工具

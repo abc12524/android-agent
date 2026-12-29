@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,6 +81,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.androidagent.data.Billing
+import com.androidagent.data.ask.AskUserBridge
 import com.androidagent.data.model.ChatSession
 import com.androidagent.data.model.Message
 import com.androidagent.data.model.TodoItem
@@ -115,6 +117,8 @@ fun ChatScreen(
     BackHandler(enabled = drawerOpen) { drawerOpen = false }
 
     val state = viewModel.uiState
+    // ask_user 提问题弹窗状态（工具调用挂起期间非空，盖在聊天界面之上）
+    val askPrompt by AskUserBridge.prompt.collectAsState()
     var inputText by remember { mutableStateOf("") }
     var pendingImagePath by remember { mutableStateOf<String?>(null) }
     var pendingImageName by remember { mutableStateOf<String?>(null) }
@@ -512,6 +516,11 @@ fun ChatScreen(
                 }
             }
         }
+    }
+
+    // 终端风格提问弹窗：非空时显示（工具在后台挂起等待回答，流式 loading 状态保留）
+    askPrompt?.let { prompt ->
+        AskUserDialog(prompt)
     }
 }
 
