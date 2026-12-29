@@ -628,8 +628,9 @@ private fun ToolBlock(step: TraceStep, showToolEdit: Boolean) {
             ?.let { "工具调用: $it" }
             ?: step.title
         val body = buildString {
-            if (step.argsJson.isNotBlank()) {
-                append("参数:\n").append(step.argsJson).append("\n\n")
+            val args = formatToolArgs(step.argsJson)
+            if (args.isNotBlank()) {
+                append("参数:\n").append(args).append("\n\n")
             }
             append("结果:\n").append(step.resultJson.ifBlank { step.body })
         }
@@ -677,78 +678,118 @@ private fun ToolStatusBadge(step: TraceStep) {
     }
 }
 
-/** 扁平参数 JSON → 一行 `k=v · k=v`（对应 events.py 的 _compact_view） */
-private fun compactArgs(argsJson: String): String? {
-    if (argsJson.isBlank()) return null
-    val o = try {
-        JSONObject(argsJson)
-    } catch (_: Exception) {
-        return null
+/** 分区小标签：等宽小号灰字（对齐终端 _section 风格） */
+@Composable
+private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
+    val p = LocalTerminalPalette.current
+    Text(
+        text,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 10.5.sp,
+        lineHeight = 15.sp,
+        color = p.muted,
+        modifier = modifier,
+    )
+}
+
+/**
+ * 可截断文本块：默认只显示前 20 行，下方提示「… 还有 N 行（点击展开）」，
+ * 点击原地展开完整内容；再点收起。展开状态由 [stateKey] 独立保存。
+ */
+@Composable
+private fun ClippedBlock(
+    text: String,
+    stateKey: String,
+    color: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit = 12.sp,
+    lineHeight: androidx.compose.ui.unit.TextUnit = 18.sp,
+) {
+    val p = LocalTerminalPalette.current
+    var expanded by rememberSaveable(key = "expand-$stateKey") { mutableStateOf(false) }
+    val clipped = remember(text) { clipLines(text, 20) }
+    val shown = if (expanded || !clipped.clipped) {
+        text.replace("\r\n", "\n").replace('\r', '\n')
+    } else {
+        clipped.text
     }
-    if (o.length() == 0) return null
-    val pairs = mutableListOf<String>()
-    val keys = o.keys()
-    while (keys.hasNext()) {
-        val k = keys.next()
-        val v = o.opt(k) ?: continue
-        if (v is JSONObject || v is JSONArray) return null
-        val text = if (v is String) {
-            if (v.matches(Regex("^[\\w\\u4e00-\\u9fff./:@~^+-]+$"))) v
-            else JSONObject.quote(v)
-        } else v.toString()
-        pairs.add("$k=$text")
+    Text(
+        shown,
+        fontFamily = FontFamily.Monospace,
+        fontSize = fontSize,
+        lineHeight = lineHeight,
+        color = color,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    if (clipped.clipped) {
+        val hint = if (expanded) {
+            "… 收起"
+        } else {
+            "… 还有 ${clipped.hiddenLines} 行（点击展开）"
+        }
+        Text(
+            hint,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            color = p.muted,
+            modifier = Modifier
+                .padding(top = 4.dp)
+                .clip(AppRadii.terminalSmall)
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+        )
     }
-    if (pairs.isEmpty()) return null
-    val one = pairs.joinToString("  ·  ")
-    return if (one.length > 140) one.take(139) + "…" else one
 }
 
 @Composable
 private fun TerminalView(step: TraceStep) {
     val p = LocalTerminalPalette.current
-    var full by rememberSaveable(step.callId ?: step.title) { mutableStateOf(false) }
-    val lines = remember(step.body) { step.body.lines() }
-    // 结果默认最多 20 行（对齐 events.py 的 _RESULT_MAX_LINES）
-    val limit = 20
-    val clipped = !full && lines.size > limit
-    val shown = if (!clipped) step.body else lines.take(limit).joinToString("\n")
-    val argsLine = remember(step.argsJson, step.command) {
-        if (step.command.isBlank()) compactArgs(step.argsJson) else null
-    }
+    val stateKeyBase = step.callId ?: step.title
+    val argsText = remember(step.argsJson) { formatToolArgs(step.argsJson) }
+    val hasArgs = argsText.isNotBlank()
+    val hasCommand = step.command.isNotBlank()
 
     SelectionContainer {
-        Column {
-            if (argsLine != null) {
-                Text(
-                    argsLine,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.5.sp,
-                    lineHeight = 17.sp,
-                    color = p.muted,
-                )
-                Spacer(Modifier.height(4.dp))
-            }
-            if (step.command.isNotBlank()) {
-                Row {
-                    Text(
-                        "$",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = p.accent,
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        step.command,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
+        Column(Modifier.fillMaxWidth()) {
+            // ---- 参数区（无参数且无命令时不显示） ----
+            if (hasArgs || hasCommand) {
+                SectionLabel("参数")
+                Spacer(Modifier.height(3.dp))
+                if (hasCommand) {
+                    Row(Modifier.padding(bottom = if (hasArgs) 4.dp else 0.dp)) {
+                        Text(
+                            "$",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = p.accent,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            step.command,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            color = p.textSecondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                if (hasArgs) {
+                    ClippedBlock(
+                        text = argsText,
+                        stateKey = "$stateKeyBase-args",
                         color = p.textSecondary,
+                        fontSize = 11.5.sp,
+                        lineHeight = 17.sp,
                     )
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
             }
+
+            // ---- 结果区 ----
+            SectionLabel("结果")
+            Spacer(Modifier.height(3.dp))
             when {
                 step.running && step.body.isBlank() -> Text(
                     "… 运行中",
@@ -762,26 +803,10 @@ private fun TerminalView(step: TraceStep) {
                     fontSize = 12.sp,
                     color = p.muted,
                 )
-                else -> Text(
-                    shown,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp,
+                else -> ClippedBlock(
+                    text = step.body,
+                    stateKey = "$stateKeyBase-result",
                     color = p.text,
-                )
-            }
-            if (clipped) {
-                // 对齐 _clipped/_clip_lines 的折叠提示：… 等 N 行
-                Text(
-                    "… 等 ${lines.size - limit} 行",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    color = p.muted,
-                    modifier = Modifier
-                        .padding(top = 6.dp)
-                        .clip(AppRadii.terminalSmall)
-                        .clickable { full = true }
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
                 )
             }
         }

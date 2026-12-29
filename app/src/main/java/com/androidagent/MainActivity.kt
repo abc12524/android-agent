@@ -14,7 +14,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -41,11 +40,10 @@ class MainActivity : ComponentActivity() {
         requestRuntimePermissions()
 
         setContent {
-            // 根据主题明暗自动切换状态栏图标颜色
-            val isDark = isSystemInDarkTheme()
+            // 固定浅色主题：状态栏图标始终使用深色
             val view = LocalView.current
             SideEffect {
-                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !isDark
+                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = true
             }
 
             AndroidAgentTheme {

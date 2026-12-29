@@ -39,12 +39,18 @@ import com.androidagent.data.model.Message
 import com.androidagent.ui.theme.AppRadii
 import com.androidagent.ui.theme.LocalTerminalPalette
 
-/** 一条「工具调用」：名称 + 弹出详情正文 */
-data class ToolCallEntry(val name: String, val detail: String)
+/** 一条「工具调用」：名称 + 弹出详情正文；args/result 用于卡片内分区预览 */
+data class ToolCallEntry(
+    val name: String,
+    val detail: String,
+    val args: String = "",
+    val result: String = "",
+)
 
 /**
  * 「工具执行 / ov-search」卡片（旧界面兼容）— 终端圆角面板：
- * `▸ 名称` 等宽加粗青色标题行，点击整卡弹出 [DetailSheet] 查看全部参数与完整结果。
+ * `▸ 名称` 等宽加粗青色标题行；工具条目在卡内分区预览「参数」「结果」（各 20 行截断），
+ * 点击整卡弹出 [DetailSheet] 查看全部参数与完整结果。
  */
 @Composable
 internal fun ToolCallCard(
@@ -88,6 +94,13 @@ internal fun ToolCallCard(
                         color = p.faint,
                     )
                 }
+                // 工具条目：参数 / 结果分区预览（20 行截断，点整卡看详情）
+                if (e.args.isNotBlank()) {
+                    ToolCardSection(label = "参数", text = e.args, color = p.textSecondary)
+                }
+                if (e.result.isNotBlank()) {
+                    ToolCardSection(label = "结果", text = e.result, color = p.text)
+                }
             }
         }
     }
@@ -99,12 +112,51 @@ internal fun ToolCallCard(
     }
 }
 
+@Composable
+private fun ToolCardSection(label: String, text: String, color: Color) {
+    val p = LocalTerminalPalette.current
+    val clipped = remember(text) { clipLines(text, 20) }
+    Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+        Text(
+            label,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.5.sp,
+            lineHeight = 15.sp,
+            color = p.muted,
+        )
+        Text(
+            clipped.text,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.5.sp,
+            lineHeight = 17.sp,
+            color = color,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (clipped.clipped) {
+            Text(
+                "… 还有 ${clipped.hiddenLines} 行（点击查看详情）",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                color = p.muted,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+    }
+}
+
 /** 从工具结果消息提取「工具调用」条目（名称 + 参数/结果详情） */
 @Composable
 fun ToolRunCard(steps: List<Message>, modifier: Modifier = Modifier) {
     val entries = steps
         .filter { it.role == "tool" && it.toolName != null }
-        .map { ToolCallEntry(it.toolName!!, buildToolDetail(it)) }
+        .map {
+            ToolCallEntry(
+                name = it.toolName!!,
+                detail = buildToolDetail(it),
+                args = formatToolArgs(it.toolArgs ?: ""),
+                result = it.content.ifBlank { "(空)" },
+            )
+        }
     if (entries.isEmpty()) return
     val media = steps
         .filter { it.role == "tool" && it.toolName != null }
@@ -136,7 +188,7 @@ fun ToolRunCard(steps: List<Message>, modifier: Modifier = Modifier) {
 }
 
 private fun buildToolDetail(step: Message): String {
-    val args = step.toolArgs ?: ""
+    val args = formatToolArgs(step.toolArgs ?: "")
     val result = step.content.ifBlank { "(空)" }
     return if (args.isNotBlank()) {
         "参数:\n$args\n\n结果:\n$result"

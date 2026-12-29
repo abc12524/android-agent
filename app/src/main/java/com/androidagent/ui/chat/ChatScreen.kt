@@ -1387,8 +1387,8 @@ fun MessageBubble(msg: Message, suppressReasoning: Boolean = false) {
     } else null
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        // 用户回显：自适应内容（不超过可用宽度的 88%）；助手正文：占满可用宽度
-        val maxBubbleWidth = maxWidth * 0.88f
+        // 用户气泡：自适应内容（不超过可用宽度的 86%）；助手正文：占满可用宽度
+        val maxBubbleWidth = maxWidth * 0.86f
 
         Column(
             Modifier.fillMaxWidth(),
@@ -1457,39 +1457,35 @@ fun MessageBubble(msg: Message, suppressReasoning: Boolean = false) {
                 // ---- 普通消息 (user / assistant) ----
                 else -> {
                     if (isUser) {
-                        // 终端输入回显：青色加粗 ❯ + 极浅表面底 + 细边框
-                        Row(
-                            Modifier.widthIn(max = maxBubbleWidth),
-                            verticalAlignment = Alignment.Top,
+                        // 用户消息气泡：右对齐、自适应宽度、浅蓝底圆角气泡
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.End,
                         ) {
-                            Text(
-                                "❯",
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                lineHeight = 22.sp,
-                                color = p.accent,
-                                modifier = Modifier.padding(end = 8.dp, top = 1.dp),
-                            )
-                            Column(
-                                Modifier
-                                    .weight(1f, fill = false)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(p.elevated)
-                                    .border(1.dp, p.borderSoft, RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                            Surface(
+                                modifier = Modifier.widthIn(max = maxBubbleWidth),
+                                shape = RoundedCornerShape(
+                                    topStart = 18.dp,
+                                    topEnd = 18.dp,
+                                    bottomStart = 18.dp,
+                                    bottomEnd = 6.dp,
+                                ),
+                                color = UserBubbleBg,
+                                shadowElevation = 1.dp,
                             ) {
-                                if (userImage != null) {
-                                    MessageImage(
-                                        path = userImage,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(max = 320.dp)
-                                            .clip(RoundedCornerShape(8.dp)),
-                                    )
-                                    if (msg.content.isNotBlank()) Spacer(Modifier.height(8.dp))
+                                Column(Modifier.padding(horizontal = 15.dp, vertical = 11.dp)) {
+                                    if (userImage != null) {
+                                        MessageImage(
+                                            path = userImage,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(max = 320.dp)
+                                                .clip(RoundedCornerShape(10.dp)),
+                                        )
+                                        if (msg.content.isNotBlank()) Spacer(Modifier.height(8.dp))
+                                    }
+                                    MarkdownBody(msg.content, fillWidth = false)
                                 }
-                                MarkdownBody(msg.content, fillWidth = false)
                             }
                         }
                     } else {

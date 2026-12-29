@@ -1,9 +1,7 @@
 package com.androidagent.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -14,9 +12,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * 终端风格主题（对标 shell-tool Rich TUI）：
- *   浅色：白底 #FFFFFF / 页面底 #FAFAFA，主强调 cyan-700 #0E7490
- *   深色：背景 #0D0D0D、抬升面 #141414、描边 #3A3A3F，主强调 bold cyan #22D3EE
+ * 终端风格主题（对标 shell-tool Rich TUI）—— 固定浅色：
+ *   白底 #FFFFFF / 页面底 #FAFAFA，主强调 cyan-700 #0E7490。
+ * 不再跟随系统深色模式切换。
  * Material ColorScheme 字段齐全，设置页的 surfaceContainer* / outlineVariant 均有对比度。
  */
 private val LightScheme = lightColorScheme(
@@ -45,32 +43,6 @@ private val LightScheme = lightColorScheme(
     onError = Color.White,
 )
 
-private val DarkScheme = darkColorScheme(
-    primary = DarkTerminalColors.accent,
-    onPrimary = DarkTerminalColors.onAccent,
-    primaryContainer = Color(0xFF0F3B42),
-    onPrimaryContainer = DarkTerminalColors.accentSoft,
-    secondary = DarkTerminalColors.muted,
-    onSecondary = DarkTerminalColors.onAccent,
-    tertiary = DarkTerminalColors.accentSoft,
-    onTertiary = DarkTerminalColors.onAccent,
-    background = DarkTerminalColors.background,
-    onBackground = DarkTerminalColors.text,
-    surface = DarkTerminalColors.elevated,
-    onSurface = DarkTerminalColors.text,
-    surfaceVariant = DarkTerminalColors.hover,
-    onSurfaceVariant = DarkTerminalColors.muted,
-    surfaceContainerLowest = DarkTerminalColors.sidebar,
-    surfaceContainerLow = DarkTerminalColors.background,
-    surfaceContainer = DarkTerminalColors.elevated,
-    surfaceContainerHigh = DarkTerminalColors.hover,
-    surfaceContainerHighest = DarkTerminalColors.selected,
-    outline = DarkTerminalColors.panelBorder,
-    outlineVariant = DarkTerminalColors.border,
-    error = DarkTerminalColors.err,
-    onError = DarkTerminalColors.onAccent,
-)
-
 /** 终端紧凑排布：正文 15sp / 行高 23sp，元信息 12sp；等宽用于工具/状态/提示符 */
 private val AppTypography = Typography(
     bodyLarge = TextStyle(fontSize = 15.sp, lineHeight = 23.sp),
@@ -86,17 +58,15 @@ private val AppTypography = Typography(
 
 @Composable
 fun AndroidAgentTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    // 固定浅色：保留参数兼容旧调用，但忽略取值
+    darkTheme: Boolean = false,
     // 关闭 Material You 取色：终端配色必须固定，否则壁纸会把它染掉
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkScheme else LightScheme
-    val palette = if (darkTheme) DarkTerminalColors else LightTerminalColors
-
-    CompositionLocalProvider(LocalTerminalPalette provides palette) {
+    CompositionLocalProvider(LocalTerminalPalette provides LightTerminalColors) {
         MaterialTheme(
-            colorScheme = colorScheme,
+            colorScheme = LightScheme,
             typography = AppTypography,
             content = content
         )
