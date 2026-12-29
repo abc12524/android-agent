@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 精简工具 schema 描述：压缩 7 个工具的 description、参数 description 与子工具 usage/manifest 提示，
+  去掉重复与动态路径，保持工具名、参数结构、枚举与行为不变
 - 新增原生工具 `ask_user`（静态 schema，原生参数）：支持单问题 `question` + `options`、多问题
   `questions` 数组（同层最多 12 个、整棵树最多 40 个、分支 `next` 最多 4 层、每问题最多 20 个选项）、
   `answer` / `answers` 回填答案不弹 UI；App 内以终端风格弹窗展示（header / 问题正文 / 选项与

@@ -12,20 +12,20 @@ class SystemTool : Tool {
     private val ssh = SSHTool()
 
     private val subs = listOf(
-        SubTool("shell", "执行 Shell 命令", "shell: 参数 command = 要执行的 Shell 命令"),
-        SubTool("python", "执行 Python", "python: 参数 mode = code|script|pip|info（必填）；code（mode=code）、script_path（mode=script）、packages（mode=pip，空格分隔）"),
+        SubTool("shell", "执行 Shell 命令", "command 必填"),
+        SubTool("python", "执行 Python", "mode 必填=code|script|pip|info；对应 code、script_path、packages（空格分隔）"),
         SubTool(
             "ssh", "SSH 远程执行与 SCP 文件传输",
-            "ssh: 参数 params.action = exec|upload|download（默认 exec），host, port, username 必填；" +
-                "认证传 password 或 private_key / private_key_path；" +
-                "exec 需 command；upload/download 需 local_path, remote_path"
+            "action=exec|upload|download（默认 exec）；host、port、username 必填；" +
+                "password 或 private_key/private_key_path 认证；" +
+                "exec 需 command；upload/download 需 local_path、remote_path"
         )
     )
 
     override val name: String = "system_tool"
 
     override val description: String =
-        "系统与远程执行。子工具：" + subs.joinToString(" / ") { it.name } + "。"
+        "系统与远程执行。子工具：" + subs.joinToString(" / ") { it.name }
 
     override val parameters: Map<String, Any> = familyParameters(subs)
 

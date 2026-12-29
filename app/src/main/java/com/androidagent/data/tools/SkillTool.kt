@@ -47,27 +47,24 @@ class SkillTool(private val context: Context) : Tool {
         scan().filter { it.enabled }.map { SkillSummary(it.name, it.description) }
 
     // 工具 schema 必须完全静态：不包含任何 skill 名称/说明，避免安装/删除 skill 时破坏前缀缓存。
-    override val description: String
-        get() = "调用已注册的自建 Python 工具（脚本目录 " + skillsDir.absolutePath + "）。" +
-            "不传 action 返回清单；action=<skill 名> 查看用法；" +
-            "action=<skill 名> + params 执行；action=delete 删除。"
+    override val description: String =
+        "调用已注册的自建 Python 工具；action=skill 名或 delete。"
 
-    override val parameters: Map<String, Any>
-        get() = mapOf(
-            "type" to "object",
-            "properties" to mapOf(
-                "action" to mapOf(
-                    "type" to "string",
-                    "description" to "skill 名，或管理动作 delete；省略则返回已注册清单"
-                ),
-                "params" to mapOf(
-                    "type" to "object",
-                    "description" to "执行时传给 skill run() 的参数字典；action=delete 时用 {skill: 名称}",
-                    "additionalProperties" to true
-                )
+    override val parameters: Map<String, Any> = mapOf(
+        "type" to "object",
+        "properties" to mapOf(
+            "action" to mapOf(
+                "type" to "string",
+                "description" to "skill 名或 delete；省略返回清单"
             ),
-            "required" to emptyList<String>()
-        )
+            "params" to mapOf(
+                "type" to "object",
+                "description" to "skill 参数对象；delete 传 {skill}；仅传 action 返回用法",
+                "additionalProperties" to true
+            )
+        ),
+        "required" to emptyList<String>()
+    )
 
     override suspend fun execute(args: Map<String, Any>): String {
         val action = (args["action"] as? String)?.trim().orEmpty()
@@ -226,7 +223,7 @@ class SkillTool(private val context: Context) : Tool {
                 "dir" to skillsDir.absolutePath,
                 "count" to visible.size,
                 "skills" to items,
-                "note" to "传 action=<skill 名> 查看用法；action=<skill 名> + params 执行；action=delete + params{skill} 删除"
+                "note" to "action=<skill 名> 查用法；加 params 执行；action=delete 删除"
             )
         )
     }

@@ -26,12 +26,11 @@ class AskUserTool(private val registry: ToolRegistry) : Tool {
     override val name: String = "ask_user"
 
     override val description: String =
-        "需要用户决定或补充信息时调用，返回用户的选择。单问题用 question+options，多问题用 questions 数组；" +
-            "选项的 next 可挂分支追问；answer/answers 可直接回填答案（不弹 UI）。"
+        "向用户提问并返回选择。单问题用 question+options，多问题用 questions；选项 next 可挂分支追问；answers/answer 直接回填不弹 UI。"
 
     private val optionArraySchema: Map<String, Any> = mapOf(
         "type" to "array",
-        "description" to "选项数组（1~20 项）；元素为字符串或 {label, value?, description?, next?}",
+        "description" to "选项数组（1~20 项）；字符串或 {label, value?, description?, next?}",
         "items" to mapOf(
             "anyOf" to listOf(
                 mapOf("type" to "string"),
@@ -44,15 +43,15 @@ class AskUserTool(private val registry: ToolRegistry) : Tool {
                         ),
                         "value" to mapOf(
                             "type" to "string",
-                            "description" to "返回值（与 label 不同时）"
+                            "description" to "返回值"
                         ),
                         "description" to mapOf(
                             "type" to "string",
-                            "description" to "补充说明"
+                            "description" to "说明"
                         ),
                         "next" to mapOf(
                             "type" to "array",
-                            "description" to "选中后追问的问题数组（同 questions 元素，最多 4 层）",
+                            "description" to "选中后追问（最多 4 层）",
                             "items" to mapOf("type" to "object")
                         )
                     ),
@@ -90,16 +89,16 @@ class AskUserTool(private val registry: ToolRegistry) : Tool {
             ),
             "question" to mapOf(
                 "type" to "string",
-                "description" to "单个问题的问题文本（与 options 搭配使用）"
+                "description" to "问题文本"
             ),
             "options" to optionArraySchema,
             "default" to mapOf(
                 "type" to "integer",
-                "description" to "单问题默认项序号"
+                "description" to "默认项序号"
             ),
             "answers" to mapOf(
                 "type" to "array",
-                "description" to "直接答案数组（按提问顺序填序号/选项原文/自定义文本；分支未触发则跳过）",
+                "description" to "按提问顺序的直接答案（序号/选项原文/自定义文本）",
                 "items" to mapOf("type" to "string")
             ),
             "answer" to mapOf(

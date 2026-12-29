@@ -147,11 +147,11 @@ internal fun familyParameters(subs: List<SubTool>): Map<String, Any> = mapOf(
     "properties" to mapOf(
         "action" to mapOf(
             "type" to "string",
-            "description" to "子工具名：${subs.joinToString(" / ") { it.name }}；省略则返回全部子工具清单"
+            "description" to "子工具名；省略返回清单"
         ),
         "params" to mapOf(
             "type" to "object",
-            "description" to "子工具参数（键值对）。仅传 action 不传 params 时返回该子工具的用法",
+            "description" to "子工具参数对象；仅传 action 返回用法",
             "additionalProperties" to true
         )
     ),
@@ -164,7 +164,7 @@ internal fun manifestOf(tool: String, subs: List<SubTool>): String =
         "status" to "ok",
         "tool" to tool,
         "subtools" to subs.map { mapOf("name" to it.name, "brief" to it.brief) },
-        "note" to "仅传 action 返回该子工具用法；传 action + params 执行"
+        "note" to "仅传 action 返回用法；action + params 执行"
     ))
 
 /** 指定 action 但未给参数时返回的该子工具用法。 */

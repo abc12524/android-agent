@@ -31,22 +31,18 @@ class CompressContextTool(
     override val name: String = "compress_context"
 
     override val description: String =
-        "上下文压缩（交接文档）：上下文过长或需要把当前工作交给后续时调用。摘要需包含已完成工作与关键决策、" +
-            "关键结论 / 文件路径 / 约束与用户偏好、未完成或下一步（只指向最新 todo 快照块，不要复制待办正文）、" +
-            "关键数据 / 示例 / 引用；若已有旧交接摘要（history 块），应合并仍为真的事实。保存摘要新版本并请求压缩当前上下文。" +
-            "待办留在 todo，不要复制进摘要；content 与 path 至少提供一个。"
+        "保存交接摘要并请求压缩当前上下文；content 与 path 至少一个。待办留给 work_state，不要复制进摘要。"
 
     override val parameters: Map<String, Any> = mapOf(
         "type" to "object",
         "properties" to mapOf(
             "content" to mapOf(
                 "type" to "string",
-                "description" to "摘要正文（Markdown）：背景、已完成工作与关键决策、关键结论/文件路径/约束与用户偏好、" +
-                    "未完成或下一步、关键数据/示例/引用"
+                "description" to "摘要正文（Markdown）"
             ),
             "path" to mapOf(
                 "type" to "string",
-                "description" to "可选：应用 filesDir 内相对路径或绝对路径的可读文本文件，内容一并写入摘要"
+                "description" to "可选：filesDir 内相对路径或绝对路径的文本文件，内容并入摘要"
             )
         ),
         "required" to emptyList<String>()

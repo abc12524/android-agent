@@ -28,29 +28,28 @@ class WorkStateTool(
     private val subs = listOf(
         SubTool(
             "todo_list", "查看 todo 清单与版本",
-            "todo_list: 无参数；返回 version / items / counts",
+            "无参数；返回 version / items / counts",
             requiresParams = false
         ),
         SubTool(
             "todo_add", "新增待办",
-            "todo_add: 参数 items = [{content}]（也兼容单个 content）；可选 base_version",
+            "items=[{content}] 必填（或单个 content）；base_version 可选",
             requiresParams = true
         ),
         SubTool(
             "todo_update", "更新待办内容或状态",
-            "todo_update: 参数 base_version 必填；items = [{id, content?, status?}] 或单个 id/status/content；" +
-                "id 支持 3 或 #3；status = pending|in_progress|done|cancelled",
+            "base_version 必填；items=[{id, content?, status?}] 或 id/status/content；" +
+                "id 支持 3 或 #3；status=pending|in_progress|done|cancelled",
             requiresParams = true
         ),
         SubTool(
             "summary_get", "查看摘要/版本（可分页）",
-            "summary_get: 可选 version（或 base_version 作别名，默认最新）、offset（默认 0）、max_chars（默认 8000）",
+            "version（或 base_version，默认最新）、offset（默认 0）、max_chars（默认 8000）均可选",
             requiresParams = false
         ),
         SubTool(
             "summary_edit", "编辑摘要生成新版本",
-            "summary_edit: 参数 base_version 必填（须等于当前最新版本）；" +
-                "传 old_text（须唯一匹配）+ 可选 new_text 局部替换/删除，不传 old_text 则追加 new_text",
+            "base_version 必填（须等于最新版本）；old_text（须唯一）+ new_text 局部替换/删除，无 old_text 则追加 new_text",
             requiresParams = true
         ),
     )
@@ -58,11 +57,8 @@ class WorkStateTool(
     override val name: String = "work_state"
 
     override val description: String =
-        "工作状态：todo 是会话待办，摘要记录背景/结论/注意事项。子工具：" +
-            subs.joinToString(" / ") { it.name } +
-            "。todo_add 增待办；todo_update 改内容或状态（需 base_version）；summary_get 查看摘要版本（可分页）；" +
-            "summary_edit 局部替换或追加生成新版本（需 base_version，不压缩上下文）；" +
-            "需要交接压缩请调用 compress_context。todo 快照块以版本号最大的最新块为准。"
+        "会话 todo 与可编辑摘要（压缩用 compress_context）。子工具：" +
+            subs.joinToString(" / ") { it.name }
 
     override val parameters: Map<String, Any> = familyParameters(subs)
 

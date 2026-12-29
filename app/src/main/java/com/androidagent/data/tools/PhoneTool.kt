@@ -16,17 +16,17 @@ class PhoneTool(context: Context, registry: ToolRegistry) : Tool {
     private val renameSession = RenameSessionTool(registry, context)
 
     private val subs = listOf(
-        SubTool("system_info", "设备系统信息", "system_info: 无参数", requiresParams = false),
-        SubTool("gps", "获取当前定位", "gps: 无参数", requiresParams = false),
-        SubTool("notify", "发送状态栏通知", "notify: 参数 title, content 必填；可选 priority = low|default|high|max"),
-        SubTool("sound", "播放提示音/远程音频", "sound: 参数 mode = tone|audio_url 必填；tone 可选 frequency, duration_ms, volume, stream_type；audio_url 需 url"),
-        SubTool("rename_session", "设置对话标题", "rename_session: 参数 title 必填（≤20字）")
+        SubTool("system_info", "设备系统信息", "无参数", requiresParams = false),
+        SubTool("gps", "获取当前定位", "无参数", requiresParams = false),
+        SubTool("notify", "发送状态栏通知", "title、content 必填；priority 可选=low|default|high|max"),
+        SubTool("sound", "播放提示音/远程音频", "mode 必填=tone|audio_url；tone 可选 frequency、duration_ms、volume、stream_type；audio_url 需 url"),
+        SubTool("rename_session", "设置对话标题", "title 必填（≤20字）")
     )
 
     override val name: String = "phone_tool"
 
     override val description: String =
-        "手机功能。子工具：" + subs.joinToString(" / ") { it.name } + "。"
+        "手机功能。子工具：" + subs.joinToString(" / ") { it.name }
 
     override val parameters: Map<String, Any> = familyParameters(subs)
 

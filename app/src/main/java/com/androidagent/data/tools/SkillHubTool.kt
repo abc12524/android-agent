@@ -34,22 +34,17 @@ class SkillHubTool(private val context: Context) : Tool {
     override val name: String = "skill_hub"
 
     private val subs = listOf(
-        SubTool("list", "列出远程可装技能", "list: 无参数，列出远程仓库技能（含平台 / 依赖 / 是否已装 / 版本）", requiresParams = false),
-        SubTool("install", "下载并安装远程技能", "install: 参数 name 必填（远程技能名）；下载到 skills/<name>/ 并自动注册"),
-        SubTool("update", "更新已安装技能", "update: 参数 name 可选（指定技能名；省略则更新全部已装技能）；只下载 sha 变化的文件，保留 config.json"),
-        SubTool("disable", "下线本地技能（对 LLM 隐藏）", "disable: 参数 name 必填；改写头部 # status: disable，文件保留"),
-        SubTool("enable", "重新启用已下线技能", "enable: 参数 name 必填；改写头部 # status: enable"),
-        SubTool("remove", "删除本地技能（卸载）", "remove: 参数 name 必填；直接删除技能文件"),
+        SubTool("list", "列出远程可装技能", "无参数", requiresParams = false),
+        SubTool("install", "下载并安装远程技能", "name 必填（远程技能名）"),
+        SubTool("update", "更新已安装技能", "name 可选（省略更新全部已装技能；只下 sha 变化文件，保留 config.json）"),
+        SubTool("disable", "下线本地技能（对 LLM 隐藏）", "name 必填"),
+        SubTool("enable", "重新启用已下线技能", "name 必填"),
+        SubTool("remove", "删除本地技能（卸载）", "name 必填"),
     )
 
     // 工具 schema 静态：不嵌入仓库地址等可配置内容。
-    override val description: String
-        get() = "远程技能仓库。子工具：" +
-            subs.joinToString(" / ") { it.name } +
-            "。list 查看可装技能；install + params{name} 下载安装；" +
-            "update 更新指定或全部已装技能（跳过未变文件，保留 config.json）；" +
-            "disable 对 LLM 隐藏；enable 重新启用；remove 直接删除。" +
-            "下载即信任其代码（会在进程内执行）。仓库地址可在设置中修改。"
+    override val description: String =
+        "远程技能仓库（下载即信任其代码）。子工具：" + subs.joinToString(" / ") { it.name }
 
     override val parameters: Map<String, Any> = familyParameters(subs)
 
@@ -109,7 +104,7 @@ class SkillHubTool(private val context: Context) : Tool {
                 "branch" to cfg.branchName,
                 "count" to items.size,
                 "skills" to items,
-                "note" to "install 安装；update 更新；disable 隐藏；enable 启用；remove 删除"
+                "note" to "install/update/disable/enable/remove"
             )
         )
     }
@@ -177,7 +172,7 @@ class SkillHubTool(private val context: Context) : Tool {
                     "updated_count" to updatedCount,
                     "results" to items,
                     "items" to items,
-                    "note" to "update 只下载 sha 变化文件，保留 config.json；可用 list 查看版本"
+                    "note" to "只下载 sha 变化文件，保留 config.json"
                 )
             )
         )
