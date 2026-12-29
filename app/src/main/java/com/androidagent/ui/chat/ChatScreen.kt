@@ -61,9 +61,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,8 +79,10 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.androidagent.data.Billing
 import com.androidagent.data.model.ChatSession
 import com.androidagent.data.model.Message
+import com.androidagent.data.model.TodoItem
 import com.androidagent.ui.theme.*
 import java.io.File
 import java.io.FileOutputStream
@@ -146,13 +153,16 @@ fun ChatScreen(
                 sessions = state.allSessions,
                 currentId = viewModel.getSessionId(),
                 onSelect = { drawerOpen = false; viewModel.switchToSession(it) },
+                onNewSession = { drawerOpen = false; viewModel.startNewSession() },
                 onSettings = { drawerOpen = false; onNavigateToSettings() },
             )
         }
     ) {
+        val palette = LocalTerminalPalette.current
         Scaffold(
+            containerColor = palette.background,
             topBar = {
-                // 顶栏：☰ 会话列表 · 标题（左对齐、紧贴 ☰）· ⊕ 新对话
+                // 终端顶栏：☰ 抽屉 · 会话标题（等宽）· 状态 pill · ＋ 新对话
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -171,23 +181,22 @@ fun ChatScreen(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        TwoLineMenuIcon(tint = MaterialTheme.colorScheme.onSurface)
+                        TwoLineMenuIcon(tint = palette.text)
                     }
 
-                    // 空会话不显示标题，保持极简
-                    if (state.messages.isNotEmpty()) {
-                        Text(
-                            state.sessionTitle,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f).padding(start = 10.dp, end = 8.dp),
-                        )
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                    }
+                    Text(
+                        if (state.messages.isNotEmpty()) state.sessionTitle else "android-agent",
+                        fontSize = 14.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (state.messages.isNotEmpty()) palette.text else palette.muted,
+                        modifier = Modifier.weight(1f).padding(start = 8.dp, end = 8.dp),
+                    )
+
+                    StatusPill(generating = state.isLoading)
+                    Spacer(Modifier.width(2.dp))
 
                     Box(
                         Modifier
@@ -201,102 +210,127 @@ fun ChatScreen(
                         Icon(
                             Icons.Outlined.Add,
                             contentDescription = "新对话",
-                            modifier = Modifier.size(26.dp),
-                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(24.dp),
+                            tint = palette.text,
                         )
                     }
                 }
             },
             bottomBar = {
-                // 悬浮胶囊输入栏：左侧「+」选文件 · 中间输入 · 右侧圆形发送
+                // 终端底部栏：待办面板 → 状态行 → 附件条 → 终端输入框
                 Column(
                     Modifier
                         .fillMaxWidth()
                         // 键盘弹出时把输入栏顶上去；用 union 取较大值，避免与导航栏内边距叠加
                         .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                        .padding(horizontal = 20.dp, vertical = 8.dp)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
                 ) {
-                    // 待发送图片附件提示
+                    // 待办面板（work_state todo）：仅存在 pending / in_progress 时出现
+                    if (state.todoItems.isNotEmpty()) {
+                        TodoPanel(
+                            items = state.todoItems,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
+
+                    // 底部状态行：会话号 · 上下文水位 · ↑ 输入 ↓ 输出 · 缓存
+                    if (state.contextUsed > 0 || state.lastUsage != null || state.promptTokens > 0) {
+                        StatusLine(state, Modifier.padding(bottom = 6.dp))
+                    }
+
+                    // 待发送图片附件提示（终端边框行）
                     if (pendingImagePath != null) {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                            shape = AppRadii.terminal,
+                            color = palette.elevated,
+                            border = BorderStroke(1.dp, palette.border),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
                         ) {
                             Row(
-                                Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                Modifier.padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(Icons.Outlined.Image, contentDescription = "图片",
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    modifier = Modifier.size(16.dp),
+                                    tint = palette.accent)
                                 Spacer(Modifier.width(8.dp))
+                                Text("图片 ", fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, color = palette.muted)
                                 Text(pendingImageName ?: "",
-                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.5.sp,
                                     modifier = Modifier.weight(1f),
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    color = palette.textSecondary)
                                 IconButton(
                                     onClick = {
                                         pendingImagePath = null
                                         pendingImageName = null
                                     },
-                                    modifier = Modifier.size(30.dp)
+                                    modifier = Modifier.size(28.dp)
                                 ) {
                                     Icon(Icons.Default.Close, contentDescription = "移除",
-                                        modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        modifier = Modifier.size(15.dp),
+                                        tint = palette.muted)
                                 }
                             }
                         }
                     }
 
                     val canSend = (inputText.isNotBlank() || pendingImagePath != null) && !state.isLoading
-                    // 输入卡：白底 · 圆角 26 · 细描边（官方风格，无聚焦动效）
+                    // 终端输入框：#141414 底 + 1dp #232326 边框，左侧青色 ❯ 提示符
                     Surface(
-                        shape = RoundedCornerShape(26.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                        shape = AppRadii.terminal,
+                        color = palette.elevated,
+                        border = BorderStroke(1.dp, palette.border),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            Modifier.padding(start = 16.dp, end = 10.dp, top = 13.dp, bottom = 9.dp)
+                            Modifier.padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 8.dp)
                         ) {
-                            // 上行：输入区（占位符「发消息或按住说话」）
-                            Box(
-                                Modifier.fillMaxWidth().padding(end = 6.dp),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                BasicTextField(
-                                    value = inputText,
-                                    onValueChange = { inputText = it },
-                                    enabled = !state.isLoading,
-                                    textStyle = TextStyle(
-                                        fontSize = 16.sp,
-                                        lineHeight = 22.sp,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    ),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    maxLines = 5,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 3.dp),
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                                Text(
+                                    "❯",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    lineHeight = 23.sp,
+                                    color = palette.accent,
+                                    modifier = Modifier.padding(end = 8.dp),
                                 )
-                                if (inputText.isEmpty()) {
-                                    Text(
-                                        "发消息或按住说话",
-                                        fontSize = 16.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                Box(
+                                    Modifier.fillMaxWidth(),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    BasicTextField(
+                                        value = inputText,
+                                        onValueChange = { inputText = it },
+                                        enabled = !state.isLoading,
+                                        textStyle = TextStyle(
+                                            fontSize = 15.sp,
+                                            lineHeight = 23.sp,
+                                            color = palette.text,
+                                        ),
+                                        cursorBrush = SolidColor(palette.accent),
+                                        maxLines = 6,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 0.dp),
                                     )
+                                    if (inputText.isEmpty()) {
+                                        Text(
+                                            "输入消息…",
+                                            fontSize = 15.sp,
+                                            lineHeight = 23.sp,
+                                            color = palette.faint,
+                                        )
+                                    }
                                 }
                             }
 
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(6.dp))
 
-                            // 下行：右侧「⊕ 添加」+「发送」（有内容才出现，蓝色圆形 ↑）
+                            // 下行：左「+」选文件 · 右发送（有内容才出现，accent 圆形 ↑）
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Spacer(Modifier.weight(1f))
                                 Box(
                                     Modifier
                                         .size(32.dp)
@@ -311,19 +345,19 @@ fun ChatScreen(
                                     Icon(
                                         Icons.Outlined.Add,
                                         contentDescription = "选择文件",
-                                        modifier = Modifier.size(25.dp),
-                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(22.dp),
+                                        tint = palette.muted,
                                     )
                                 }
+                                Spacer(Modifier.weight(1f))
                                 if (inputText.isNotBlank() || pendingImagePath != null) {
-                                    Spacer(Modifier.width(12.dp))
                                     Box(
                                         modifier = Modifier
-                                            .size(34.dp)
+                                            .size(32.dp)
                                             .clip(CircleShape)
                                             .background(
-                                                if (canSend) MaterialTheme.colorScheme.primary
-                                                else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                                if (canSend) palette.accent
+                                                else palette.accent.copy(alpha = 0.35f)
                                             )
                                             .clickable(
                                                 interactionSource = remember { MutableInteractionSource() },
@@ -341,8 +375,8 @@ fun ChatScreen(
                                         Icon(
                                             Icons.Default.ArrowUpward,
                                             contentDescription = "发送",
-                                            modifier = Modifier.size(20.dp),
-                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = palette.onAccent,
                                         )
                                     }
                                 }
@@ -354,19 +388,37 @@ fun ChatScreen(
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 if (state.messages.isEmpty() && !state.isLoading) {
-                    // 空会话：官方风格 —— 居中 logo + 一句话，别无他物
+                    // 终端欢迎态：accent 品牌块 + 一行灰字，不堆占位卡片
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Image(
-                                painter = painterResource(R.drawable.ic_deepseek_logo),
-                                contentDescription = null,
-                                modifier = Modifier.width(43.dp).height(32.dp),
-                            )
-                            Spacer(Modifier.height(24.dp))
+                            Box(
+                                Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(palette.accent),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    "st",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 24.sp,
+                                    color = palette.onAccent,
+                                )
+                            }
+                            Spacer(Modifier.height(16.dp))
                             Text(
-                                "你好，让我们开始聊天吧",
-                                fontSize = 19.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                "❯ android-agent · shell-tool",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                color = palette.muted,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "输入问题开始对话",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                color = palette.faint,
                             )
                         }
                     }
@@ -374,10 +426,12 @@ fun ChatScreen(
                     StreamChatList(state, listState)
                 } else {
                     // 过滤 system；注入消息（skill 名单 / OV 召回）默认隐藏，设置中可开启
+                    // user_warning（工具轮耗尽告警）始终以 ⚠ 黄色提示展示
                     val displayMessages = state.messages.filter { msg ->
                         val injected = msg.role == Message.ROLE_INJECT ||
                             (msg.role == "user" && msg.content.startsWith("[自动检索的候选记忆"))
-                        msg.role != "system" && (!injected || state.showInjected)
+                        val isWarning = msg.role == Message.ROLE_INJECT && msg.content.contains("<user_warning>")
+                        msg.role != "system" && (!injected || state.showInjected || isWarning)
                     }
                     // 分组：把每次 assistant 的推理+工具调用聚合成「工具执行」时间线卡
                     val chatItems = remember(displayMessages) {
@@ -400,9 +454,9 @@ fun ChatScreen(
 
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
-                        contentPadding = PaddingValues(top = 12.dp, bottom = 2.dp)
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(top = 10.dp, bottom = 4.dp)
                     ) {
                         items(chatItems.size, key = { index ->
                             when (val it = chatItems[index]) {
@@ -441,6 +495,8 @@ fun ChatScreen(
                                 costOut = state.costOut,
                                 family = state.modelFamily,
                                 balance = state.balance,
+                                contextUsed = state.contextUsed,
+                                contextLimit = state.contextLimit,
                             )
                             }
                         }
@@ -459,73 +515,342 @@ fun ChatScreen(
     }
 }
 
-// ==================== Token 统计底部 ====================
+// ==================== 顶部状态 pill ====================
+
+/** 终端状态 pill：绿点「就绪」/ amber 点「生成中…」 */
+@Composable
+private fun StatusPill(generating: Boolean) {
+    val p = LocalTerminalPalette.current
+    val dot = if (generating) p.warn else p.ok
+    Row(
+        Modifier
+            .clip(CircleShape)
+            .background(p.elevated)
+            .border(1.dp, p.border, CircleShape)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
+        Spacer(Modifier.width(5.dp))
+        Text(
+            if (generating) "生成中…" else "就绪",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.5.sp,
+            color = p.muted,
+            maxLines = 1,
+        )
+    }
+}
+
+// ==================== 底部状态行（shell-tool-ui 状态栏的移动端映射） ====================
+
+/** 单行等宽 muted 状态：会话号 · 上下文水位 · ↑ 输入 ↓ 输出 · 缓存命中 */
+@Composable
+private fun StatusLine(state: ChatUiState, modifier: Modifier = Modifier) {
+    val p = LocalTerminalPalette.current
+    val usage = state.lastUsage
+    val inputTokens = usage?.promptTokens ?: state.promptTokens
+    val outputTokens = usage?.completionTokens ?: state.completionTokens
+    val cacheTokens = usage?.promptCacheHitTokens ?: state.cacheHitTokens
+    val used = state.contextUsed
+    val limit = state.contextLimit
+    val pct = if (limit > 0 && used > 0) used.toFloat() / limit else null
+
+    val line = buildAnnotatedString {
+        if (state.sessionId.isNotBlank()) {
+            append("会话 ${state.sessionId.takeLast(8)} · ")
+        }
+        if (used > 0 && limit > 0) {
+            append("上下文 ${"%,d".format(used)} / ${"%,d".format(limit)} ")
+            val pctValue = pct ?: 0f
+            val pctColor = when {
+                pct == null -> p.muted
+                pctValue >= 0.9f -> p.err
+                pctValue >= 0.7f -> p.warn
+                else -> p.accent
+            }
+
+            withStyle(SpanStyle(color = pctColor)) {
+                append("(${"%.1f".format((pct ?: 0f) * 100)}%)")
+            }
+        } else {
+            append("上下文 —")
+        }
+        append(" · ↑ ${"%,d".format(inputTokens)} ↓ ${"%,d".format(outputTokens)}")
+        if (cacheTokens > 0) {
+            append(" · 缓存 ${"%,d".format(cacheTokens)}")
+        }
+    }
+    Text(
+        line,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
+        color = p.muted,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.fillMaxWidth(),
+    )
+}
+
+// ==================== 待办面板（work_state todo） ====================
+
+/** 可折叠待办面板：标题 `▸ 待办 · 进行中 1 · 待处理 2`，展开显示前 5 项 */
+@Composable
+private fun TodoPanel(items: List<TodoItem>, modifier: Modifier = Modifier) {
+    val p = LocalTerminalPalette.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val inProgress = items.count { it.status == "in_progress" }
+    val pending = items.count { it.status == "pending" }
+    val sorted = remember(items) { items.sortedBy { it.number } }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = AppRadii.terminal,
+        color = p.elevated,
+        border = BorderStroke(1.dp, p.border),
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(AppRadii.terminalSmall)
+                    .clickable { expanded = !expanded }
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    (if (expanded) "▾ " else "▸ ") +
+                        "待办 · 进行中 $inProgress · 待处理 $pending",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    color = p.muted,
+                )
+            }
+            if (expanded) {
+                Spacer(Modifier.height(2.dp))
+                sorted.take(5).forEach { item ->
+                    val doing = item.status == "in_progress"
+                    Text(
+                        "#${item.number} [${if (doing) "进行中" else "待处理"}] ${item.content}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.5.sp,
+                        lineHeight = 17.sp,
+                        color = if (doing) p.accent else p.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(vertical = 1.dp),
+                    )
+                }
+                if (sorted.size > 5) {
+                    Text(
+                        "… 共 ${sorted.size} 项",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = p.faint,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ==================== 用量块（对齐 console.render_usage） ====================
 
 @Composable
 internal fun TokenFooter(
     cacheHit: Int, cacheMiss: Int, sessionOut: Int,
     costHit: Double, costMiss: Double, costOut: Double,
     family: String, balance: String,
+    contextUsed: Int = 0, contextLimit: Int = 0,
+    peak: Boolean = Billing.isPeak(),
 ) {
-    val cs = MaterialTheme.colorScheme
+    val p = LocalTerminalPalette.current
+    val totalTokens = cacheHit + cacheMiss + sessionOut
     val totalCost = costHit + costMiss + costOut
+    val hitRate = if (cacheHit + cacheMiss > 0) {
+        cacheHit * 100f / (cacheHit + cacheMiss)
+    } else null
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = AppRadii.card,
-        color = cs.surfaceVariant.copy(alpha = 0.45f),
+        shape = AppRadii.terminal,
+        color = p.elevated,
+        border = BorderStroke(1.dp, p.border),
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            // 标题：用量 模型 · 时段 · 命中率（对齐 _usage_title）
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Outlined.Bolt,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp),
-                    tint = cs.primary,
-                )
-                Spacer(Modifier.width(7.dp))
                 Text(
-                    "Token 消耗 · $family",
+                    "用量",
+                    fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = cs.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    color = p.text,
+                )
+                if (family.isNotBlank()) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        family,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.5.sp,
+                        color = p.textSecondary,
+                    )
+                }
+                Text(
+                    " · ",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    color = p.faint,
+                )
+                Text(
+                    if (peak) "高峰" else "空闲",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    color = if (peak) p.warn else p.ok,
+                )
+                if (hitRate != null) {
+                    Text(
+                        " · 命中 ",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.5.sp,
+                        color = p.muted,
+                    )
+                    Text(
+                        "${"%.0f".format(hitRate)}%",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.5.sp,
+                        color = p.textSecondary,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            // 表头（对齐 render_usage 的灰阶小字表头）
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "项目",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.5.sp,
+                    color = p.muted,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    "¥${"%.4f".format(totalCost)}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = cs.primary,
+                    "tokens",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.5.sp,
+                    color = p.muted,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.width(88.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "费用",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.5.sp,
+                    color = p.muted,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.width(76.dp),
                 )
             }
-            Spacer(Modifier.height(8.dp))
-            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.7f))
-            Spacer(Modifier.height(6.dp))
-            TokenCostRow("输入 · 缓存命中", cacheHit, costHit)
-            TokenCostRow("输入 · 缓存未命中", cacheMiss, costMiss)
-            TokenCostRow("输出", sessionOut, costOut)
+            Spacer(Modifier.height(2.dp))
+
+            TokenUsageRow("输入 · 命中", cacheHit, costHit)
+            TokenUsageRow("输入 · 未命中", cacheMiss, costMiss)
+            TokenUsageRow("输出", sessionOut, costOut)
+            TokenUsageRow("合计", totalTokens, totalCost, bold = true)
+
             if (balance.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
+                val bal = if (balance.startsWith("¥") || balance.startsWith("$")) balance else "¥$balance"
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "DeepSeek",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.5.sp,
+                        color = p.textSecondary,
+                    )
+                    Text(
+                        " · 余额 ",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.5.sp,
+                        color = p.muted,
+                    )
+                    Text(
+                        bal,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.5.sp,
+                        color = p.ok,
+                    )
+                }
+            }
+            if (contextUsed > 0 && contextLimit > 0) {
+                if (balance.isBlank()) Spacer(Modifier.height(6.dp))
+                val pct = contextUsed.toFloat() / contextLimit
+                val pctColor = when {
+                    pct >= 0.9f -> p.err
+                    pct >= 0.7f -> p.warn
+                    else -> p.accent
+                }
+                val line = buildAnnotatedString {
+                    withStyle(SpanStyle(color = p.muted)) { append("上下文 ") }
+                    withStyle(SpanStyle(color = p.textSecondary)) {
+                        append("${"%,d".format(contextUsed)} / ${"%,d".format(contextLimit)}")
+                    }
+                    withStyle(SpanStyle(color = pctColor)) {
+                        append(" (${"%.1f".format(pct * 100)}%)")
+                    }
+                }
                 Text(
-                    "当前余额：$balance",
-                    fontSize = 11.sp,
-                    color = cs.onSurfaceVariant.copy(alpha = 0.75f),
+                    line,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.5.sp,
+                    modifier = Modifier.padding(top = 2.dp),
                 )
             }
         }
     }
 }
 
+/** 明细行：标签左对齐、tokens 右对齐、费用右对齐；0 token 时费用显示 —（对齐 _usage_rows） */
 @Composable
-private fun TokenCostRow(label: String, tokens: Int, cost: Double) {
-    val color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+private fun TokenUsageRow(label: String, tokens: Int, cost: Double, bold: Boolean = false) {
+    val p = LocalTerminalPalette.current
+    val color = if (bold) p.text else p.textSecondary
+    val weight = if (bold) FontWeight.Bold else FontWeight.Normal
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, fontSize = 11.sp, color = color)
-        Text("${"%,d".format(tokens)} tokens  ¥${"%.4f".format(cost)}",
-            fontSize = 11.sp, color = color)
+        Text(
+            label,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.5.sp,
+            fontWeight = weight,
+            color = color,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            "${"%,d".format(tokens)}",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.5.sp,
+            fontWeight = weight,
+            color = color,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(88.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            if (tokens == 0) "—" else "¥${"%.4f".format(cost)}",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.5.sp,
+            fontWeight = weight,
+            color = color,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(76.dp),
+        )
     }
 }
 
@@ -534,9 +859,11 @@ private fun TokenCostRow(label: String, tokens: Int, cost: Double) {
 @Composable
 private fun SessionDrawer(
     sessions: List<ChatSession>, currentId: String,
-    onSelect: (String) -> Unit, onSettings: () -> Unit,
+    onSelect: (String) -> Unit,
+    onNewSession: () -> Unit,
+    onSettings: () -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
+    val p = LocalTerminalPalette.current
     var query by remember { mutableStateOf("") }
     val validSessions = sessions.filter { it.messageCount > 0 }
     val filtered = if (query.isBlank()) validSessions else validSessions.filter {
@@ -544,44 +871,115 @@ private fun SessionDrawer(
     }
     val groups = groupSessions(filtered)
 
-    // 官方风格：灰色搜索框 + 纯文本会话列表 + 底部账号行
+    // 终端侧栏：#101010 底 · 品牌区 · 新会话主按钮 · 搜索 · 会话列表 · 底部设置
     Column(
         Modifier
             .fillMaxSize()
-            .background(cs.surface)
+            .background(p.sidebar)
             .statusBarsPadding(),
     ) {
-        // ---- 搜索框 ----
+        // ---- 品牌区：accent 圆角方块 st 徽标 + android-agent ----
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 10.dp)
-                .clip(AppRadii.capsule)
-                .background(cs.onSurface.copy(alpha = 0.05f))
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(p.accent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "st",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = p.onAccent,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(
+                    "android-agent",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = p.text,
+                )
+                Text(
+                    "shell-tool · 终端",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.5.sp,
+                    color = p.faint,
+                )
+            }
+        }
+
+        // ---- 新会话主按钮 ----
+        Surface(
+            onClick = onNewSession,
+            shape = AppRadii.terminal,
+            color = p.accent,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 10.dp),
+        ) {
+            Row(
+                Modifier.padding(vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "+ 新会话",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = p.onAccent,
+                )
+            }
+        }
+
+        // ---- 搜索框（终端细边框行） ----
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .clip(AppRadii.terminal)
+                .background(p.elevated)
+                .border(1.dp, p.border, AppRadii.terminal)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 Icons.Outlined.Search,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+                tint = p.muted,
             )
-            Spacer(Modifier.width(9.dp))
+            Spacer(Modifier.width(8.dp))
             Box(Modifier.weight(1f)) {
                 BasicTextField(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
-                    textStyle = TextStyle(fontSize = 15.sp, color = cs.onSurface),
-                    cursorBrush = SolidColor(cs.primary),
+                    textStyle = TextStyle(
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = p.text,
+                    ),
+                    cursorBrush = SolidColor(p.accent),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (query.isEmpty()) {
                     Text(
-                        "搜索对话内容...",
-                        fontSize = 15.sp,
-                        color = cs.onSurfaceVariant.copy(alpha = 0.7f),
+                        "搜索会话…",
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = p.faint,
                     )
                 }
             }
@@ -590,12 +988,12 @@ private fun SessionDrawer(
                     Icons.Default.Close,
                     contentDescription = "清空搜索",
                     modifier = Modifier
-                        .size(17.dp)
+                        .size(16.dp)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                         ) { query = "" },
-                    tint = cs.onSurfaceVariant,
+                    tint = p.muted,
                 )
             }
         }
@@ -603,17 +1001,19 @@ private fun SessionDrawer(
         if (filtered.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        Icons.Outlined.ChatBubbleOutline,
-                        contentDescription = null,
-                        modifier = Modifier.size(30.dp),
-                        tint = cs.onSurfaceVariant.copy(alpha = 0.45f),
-                    )
-                    Spacer(Modifier.height(10.dp))
                     Text(
-                        if (query.isBlank()) "还没有历史会话" else "没有匹配的对话",
-                        fontSize = 13.sp,
-                        color = cs.onSurfaceVariant,
+                        "❯",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        color = p.faint,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        if (query.isBlank()) "还没有历史会话" else "没有匹配的会话",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = p.muted,
                     )
                 }
             }
@@ -625,9 +1025,10 @@ private fun SessionDrawer(
                             label,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 6.dp),
-                            fontSize = 13.sp,
-                            color = cs.onSurfaceVariant.copy(alpha = 0.85f),
+                                .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 4.dp),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = p.muted,
                         )
                     }
                     items(list, key = { it.id }) { session ->
@@ -641,42 +1042,37 @@ private fun SessionDrawer(
             }
         }
 
-        // ---- 底部账号行（右侧 ⋯ 进设置） ----
+        // ---- 底部设置入口 ----
         Row(
             Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .clip(AppRadii.terminal)
+                .clickable(onClick = onSettings)
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(cs.onSurface.copy(alpha = 0.06f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Outlined.Person,
-                    contentDescription = null,
-                    modifier = Modifier.size(19.dp),
-                    tint = cs.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.width(12.dp))
+            Icon(
+                Icons.Outlined.Settings,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = p.muted,
+            )
+            Spacer(Modifier.width(10.dp))
             Text(
-                "Android Agent",
-                fontSize = 15.sp,
-                color = cs.onSurface,
+                "设置",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 13.sp,
+                color = p.textSecondary,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = onSettings) {
-                Icon(
-                    Icons.Outlined.MoreHoriz,
-                    contentDescription = "设置",
-                    tint = cs.onSurfaceVariant,
-                )
-            }
+            Text(
+                "›",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 14.sp,
+                color = p.faint,
+            )
         }
     }
 }
@@ -824,36 +1220,53 @@ private fun SwipeAwayDrawer(
     }
 }
 
-// ---- 会话条目：官方风格纯文本行，无图标无副标题；当前会话用品牌色文字标识 ----
+// ---- 会话条目：终端列表行，选中 #1F1F22 圆角底，标题 + muted 元信息 ----
 @Composable
 private fun SessionTile(session: ChatSession, active: Boolean, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
+    val p = LocalTerminalPalette.current
     val haptics = rememberHaptics()
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val bg by animateColorAsState(
-        if (pressed) cs.onSurface.copy(alpha = 0.05f) else Color.Transparent,
+        when {
+            active -> p.selected
+            pressed -> p.hover
+            else -> Color.Transparent
+        },
         label = "sessionTile",
     )
     val title = if (session.title != "新对话") session.title else fmtSessionTime(session.createdAt)
 
-    Text(
-        title,
-        modifier = Modifier
+    Column(
+        Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 2.dp)
-            .clip(AppRadii.field)
+            .padding(horizontal = 8.dp, vertical = 1.dp)
+            .clip(AppRadii.terminalSmall)
             .background(bg)
             .clickable(interactionSource = interaction, indication = null) {
                 haptics(HapticsType.Light)
                 onClick()
             }
-            .padding(horizontal = 14.dp, vertical = 14.dp),
-        fontSize = 16.sp,
-        color = if (active) cs.primary else cs.onSurface,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+    ) {
+        Text(
+            title,
+            fontSize = 13.sp,
+            fontFamily = FontFamily.Monospace,
+            color = if (active) p.accent else p.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            "${fmtSessionTime(session.createdAt)} · ${session.messageCount} 条消息",
+            fontSize = 10.5.sp,
+            fontFamily = FontFamily.Monospace,
+            color = p.muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 /** 顶栏 ☰：真机是两横（上长下短），不是系统三横图标 */
@@ -872,7 +1285,7 @@ private fun TwoLineMenuIcon(tint: Color) {
 
 @Composable
 private fun StreamingReply(content: String, reasoning: String) {
-    val cs = MaterialTheme.colorScheme
+    val p = LocalTerminalPalette.current
     Column(
         Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.Start,
@@ -889,17 +1302,18 @@ private fun StreamingReply(content: String, reasoning: String) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     StreamingDots()
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         "正在思考…",
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = p.muted,
                     )
                 }
             } else {
                 MarkdownBody(content)
                 // 光标脉冲
-                BlinkingCursor(color = cs.onSurface.copy(alpha = 0.6f))
+                BlinkingCursor(color = p.muted)
             }
         }
     }
@@ -908,6 +1322,7 @@ private fun StreamingReply(content: String, reasoning: String) {
 // 微型「正在思考」三点动画
 @Composable
 internal fun StreamingDots() {
+    val p = LocalTerminalPalette.current
     val transition = rememberInfiniteTransition(label = "streamDots")
     val alpha = transition.animateFloat(
         initialValue = 0.25f,
@@ -920,9 +1335,9 @@ internal fun StreamingDots() {
             if (i > 0) Spacer(Modifier.width(3.dp))
             Box(
                 Modifier
-                    .size(7.dp)
+                    .size(6.dp)
                     .clip(CircleShape)
-                    .background(BubbleAssistantText.copy(alpha = alpha.value)),
+                    .background(p.muted.copy(alpha = alpha.value)),
             )
         }
     }
@@ -940,9 +1355,10 @@ internal fun BlinkingCursor(color: Color) {
     )
     Text(
         "▍",
-        fontSize = 15.sp,
+        fontSize = 14.sp,
+        fontFamily = FontFamily.Monospace,
         color = color.copy(alpha = alpha.value),
-        modifier = Modifier.padding(top = 2.dp),
+        modifier = Modifier.padding(top = 1.dp),
     )
 }
 
@@ -950,12 +1366,11 @@ internal fun BlinkingCursor(color: Color) {
 
 @Composable
 fun MessageBubble(msg: Message, suppressReasoning: Boolean = false) {
+    val p = LocalTerminalPalette.current
     // 注入消息：skill 名单 / OV 召回（新版本 role=inject_user，旧数据以 user + 前缀标记兼容）
     val isInjected = msg.role == Message.ROLE_INJECT ||
         (msg.role == "user" && msg.content.startsWith("[自动检索的候选记忆"))
     val isUser = msg.role == "user" && !isInjected
-    val bc = if (isUser) BubbleUser else BubbleAssistant
-    val tc = if (isUser) BubbleUserText else BubbleAssistantText
     val imageId = msg.imageFileId
     val userImage = if (isUser && !imageId.isNullOrBlank()) {
         File(File(LocalContext.current.filesDir, "agent_files"), imageId)
@@ -963,57 +1378,105 @@ fun MessageBubble(msg: Message, suppressReasoning: Boolean = false) {
     } else null
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        // 用户气泡：自适应内容（不超过可用宽度的 86%）；助手气泡：自适应屏幕（占满可用宽度）
-        val maxBubbleWidth = maxWidth * 0.86f
+        // 用户回显：自适应内容（不超过可用宽度的 88%）；助手正文：占满可用宽度
+        val maxBubbleWidth = maxWidth * 0.88f
 
         Column(
             Modifier.fillMaxWidth(),
-            horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
+            horizontalAlignment = Alignment.Start,
         ) {
-            // 推理内容（统一用「深度思考」折叠卡片展示）；新版思考流已内联，不再重复展示
+            // 推理内容（旧界面用「深度思考」折叠行）；新版思考流已内联，不再重复展示
             if (!suppressReasoning && msg.reasoningContent != null && msg.reasoningContent.isNotBlank()) {
                 ReasoningCard(msg.reasoningContent, Modifier.padding(bottom = 4.dp))
             }
 
             when {
-                // ---- 注入消息（skill 名单 / OV 召回）：复用「工具调用」样式，点击弹详情 ----
+                // ---- 注入消息（skill 名单 / OV 召回）：复用终端工具面板样式，点击弹详情 ----
                 isInjected -> {
-                    val hasSkills = msg.content.contains("<available_skills>")
-                    val hasOv = msg.content.contains("<available_openviking>")
-                    val hasTips = msg.content.contains("<user_tips>")
-                    val label = when {
-                        hasSkills && (hasOv || hasTips) -> "context"
-                        hasSkills -> "skill-list"
-                        hasOv -> "ov-recall"
-                        hasTips -> "user-tips"
-                        else -> "context"
+                    val isWarning = msg.role == Message.ROLE_INJECT &&
+                        msg.content.contains("<user_warning>")
+                    if (isWarning) {
+                        // 工具轮耗尽等告警：终端 ⚠ 黄色提示（对齐 say("warn")）
+                        val text = msg.content
+                            .replace("<user_warning>", "")
+                            .replace("</user_warning>", "")
+                            .trim()
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(p.warn.copy(alpha = 0.06f))
+                                .border(1.dp, p.warn.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Text(
+                                "⚠",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                lineHeight = 20.sp,
+                                color = p.warn,
+                                modifier = Modifier.padding(end = 8.dp),
+                            )
+                            Text(
+                                text,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                lineHeight = 19.sp,
+                                color = p.warn,
+                            )
+                        }
+                    } else {
+                        val hasSkills = msg.content.contains("<available_skills>")
+                        val hasOv = msg.content.contains("<available_openviking>")
+                        val hasTips = msg.content.contains("<user_tips>")
+                        val label = when {
+                            hasSkills && (hasOv || hasTips) -> "context"
+                            hasSkills -> "skill-list"
+                            hasOv -> "ov-recall"
+                            hasTips -> "user-tips"
+                            else -> "context"
+                        }
+                        ToolCallCard(
+                            listOf(ToolCallEntry(label, msg.content)),
+                            containerColor = null,
+                        )
                     }
-                    ToolCallCard(
-                        listOf(ToolCallEntry(label, msg.content)),
-                        containerColor = Color(250, 244, 224),
-                    )
                 }
 
                 // ---- 普通消息 (user / assistant) ----
                 else -> {
                     if (isUser) {
-                        Surface(
-                            modifier = Modifier.widthIn(max = maxBubbleWidth),   // 自适应内容
-                            shape = RoundedCornerShape(
-                                topStart = 18.dp, topEnd = 18.dp,
-                                bottomStart = 18.dp, bottomEnd = 6.dp,
-                            ),
-                            color = bc,
-                            shadowElevation = 1.dp,
+                        // 终端输入回显：青色加粗 ❯ + 极浅表面底 + 细边框
+                        Row(
+                            Modifier.widthIn(max = maxBubbleWidth),
+                            verticalAlignment = Alignment.Top,
                         ) {
-                            Column(Modifier.padding(horizontal = 15.dp, vertical = 11.dp)) {
+                            Text(
+                                "❯",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                lineHeight = 22.sp,
+                                color = p.accent,
+                                modifier = Modifier.padding(end = 8.dp, top = 1.dp),
+                            )
+                            Column(
+                                Modifier
+                                    .weight(1f, fill = false)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(p.elevated)
+                                    .border(1.dp, p.borderSoft, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                            ) {
                                 if (userImage != null) {
                                     MessageImage(
                                         path = userImage,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(max = 320.dp)
-                                            .clip(RoundedCornerShape(10.dp)),
+                                            .clip(RoundedCornerShape(8.dp)),
                                     )
                                     if (msg.content.isNotBlank()) Spacer(Modifier.height(8.dp))
                                 }
@@ -1066,99 +1529,81 @@ private fun decodeSampledBitmap(path: String, maxDim: Int): android.graphics.Bit
 // ==================== 深度思考折叠卡片 ====================
 
 /**
- * 「深度思考」卡片：底色统一。最右侧是向下的箭头，点击即展开；
- * 展开后只有再点箭头才收起，点击卡片其它处不复原。
+ * 「深度思考」折叠行（旧界面与流式推理共用）：终端 ▸/▾ 折叠头，
+ * 展开后灰色斜体等宽正文（对齐 console._THINK_STYLE = grey58 italic）。
  */
 @Composable
 private fun ReasoningCard(
     reasoning: String,
     modifier: Modifier = Modifier,
-    title: String = "深度思考",
+    title: String = "思考过程",
     icon: ImageVector = Icons.Outlined.Psychology,
 ) {
-    val cs = MaterialTheme.colorScheme
+    val p = LocalTerminalPalette.current
     var expanded by remember { mutableStateOf(false) }
-    val rotation by animateFloatAsState(if (expanded) 180f else 0f, label = "reasonChevron")
 
-    Surface(
-        modifier = modifier
+    Column(
+        modifier
             .fillMaxWidth()
-            .animateContentSize(tween(200)),
-        shape = AppRadii.card,
-        color = if (cs.surface.luminance() < 0.5f) Color(0xFF2B2B2E) else BubbleAssistant,
-        shadowElevation = AppElevation.soft,
-        border = BorderStroke(0.8.dp, cs.outlineVariant.copy(alpha = 0.12f)),
+            .animateContentSize(tween(180))
+            .clip(AppRadii.terminalSmall)
+            .padding(vertical = 2.dp),
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, contentDescription = null, tint = cs.primary, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(10.dp))
-                Text(title,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = cs.onSurface,
-                    modifier = Modifier.weight(1f))
-                // 仅箭头可切换展开/收起（点击卡片其它处不触发）
-                Box(
-                    Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .clickable { expanded = !expanded },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Filled.KeyboardArrowDown,
-                        contentDescription = if (expanded) "收起" else "展开",
-                        tint = cs.onSurface.copy(alpha = 0.7f),
-                        modifier = Modifier.size(22.dp).rotate(rotation),
-                    )
-                }
-            }
-            if (expanded) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    reasoning,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    lineHeight = 17.sp,
-                    color = cs.onSurfaceVariant,
-                )
-            }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(AppRadii.terminalSmall)
+                .clickable { expanded = !expanded }
+                .padding(vertical = 3.dp, horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                (if (expanded) "▾ " else "▸ ") + title,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                color = p.muted,
+            )
+        }
+        if (expanded) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                reasoning,
+                fontSize = 12.5.sp,
+                fontFamily = FontFamily.Monospace,
+                fontStyle = FontStyle.Italic,
+                lineHeight = 19.sp,
+                color = p.muted,
+            )
         }
     }
 }
 
-// 流式推理：内联实时显示（非点击弹层，边生成边看）
+// 流式推理：终端风格内联实时显示（边生成边看，无卡片底）
 @Composable
 private fun StreamingReasoning(reasoning: String, modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme
-    val dark = cs.surface.luminance() < 0.5f
-    Surface(
-        modifier = modifier.fillMaxWidth().animateContentSize(tween(200)),
-        shape = AppRadii.card,
-        color = cs.primaryContainer.copy(alpha = if (dark) 0.25f else 0.30f),
-        shadowElevation = AppElevation.soft,
-    ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Psychology, contentDescription = null, tint = cs.tertiary, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("深度思考",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = cs.onSurface)
-                Spacer(Modifier.weight(1f))
-                BlinkingCursor(color = cs.primary.copy(alpha = 0.7f))
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(reasoning,
-                fontSize = 12.sp,
+    val p = LocalTerminalPalette.current
+    Column(modifier.fillMaxWidth().animateContentSize(tween(180))) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "▾ 思考过程",
                 fontFamily = FontFamily.Monospace,
-                lineHeight = 17.sp,
-                color = cs.onSurfaceVariant,
-                maxLines = 8,
-                overflow = TextOverflow.Ellipsis)
+                fontSize = 12.sp,
+                color = p.muted,
+            )
+            Spacer(Modifier.weight(1f))
+            BlinkingCursor(color = p.muted)
         }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            reasoning,
+            fontSize = 12.5.sp,
+            fontFamily = FontFamily.Monospace,
+            fontStyle = FontStyle.Italic,
+            lineHeight = 19.sp,
+            color = p.muted,
+            maxLines = 8,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

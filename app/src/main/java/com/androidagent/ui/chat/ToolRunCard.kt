@@ -30,20 +30,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.androidagent.data.model.Message
-import com.androidagent.ui.theme.AppElevation
 import com.androidagent.ui.theme.AppRadii
-import com.androidagent.ui.theme.BubbleAssistant
+import com.androidagent.ui.theme.LocalTerminalPalette
 
 /** 一条「工具调用」：名称 + 弹出详情正文 */
 data class ToolCallEntry(val name: String, val detail: String)
 
 /**
- * 「工具执行 / ov-search」卡片 — 单个圆角矩形、底色统一，行内每行「工具调用: 名称」。
- * 整卡可点：点击卡片任意处 → 弹出 [DetailSheet] 查看全部工具的参数与完整结果。
+ * 「工具执行 / ov-search」卡片（旧界面兼容）— 终端圆角面板：
+ * `▸ 名称` 等宽加粗青色标题行，点击整卡弹出 [DetailSheet] 查看全部参数与完整结果。
  */
 @Composable
 internal fun ToolCallCard(
@@ -51,41 +52,40 @@ internal fun ToolCallCard(
     modifier: Modifier = Modifier,
     containerColor: Color? = null,
 ) {
-    val cs = MaterialTheme.colorScheme
+    val p = LocalTerminalPalette.current
     if (entries.isEmpty()) return
     var detail by remember { mutableStateOf<List<ToolCallEntry>?>(null) }
 
     Surface(
         onClick = { detail = entries },
         modifier = modifier.fillMaxWidth().animateContentSize(tween(200)),
-        shape = AppRadii.timelineCard,
-        color = containerColor ?: if (cs.surface.luminance() < 0.5f) Color(0xFF2B2B2E) else BubbleAssistant,
-        shadowElevation = AppElevation.soft,
-        border = BorderStroke(0.8.dp, cs.outlineVariant.copy(alpha = 0.12f)),
+        shape = AppRadii.panel,
+        color = containerColor ?: p.elevated,
+        border = BorderStroke(1.dp, p.panelBorder),
     ) {
-        Column(Modifier.padding(vertical = 4.dp)) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             entries.forEachIndexed { i, e ->
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = if (i == 0) 8.dp else 6.dp),
+                        .padding(vertical = if (i == 0) 6.dp else 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Outlined.Build, contentDescription = null, tint = cs.primary, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(8.dp))
                     Text(
-                        "工具调用: ${e.name}",
-                        fontSize = 13.sp,
-                        color = cs.onSurface,
+                        "▸ ${e.name}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = p.accent,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    Icon(
-                        Icons.Filled.KeyboardArrowRight,
-                        contentDescription = "查看详情",
-                        tint = cs.onSurface.copy(alpha = 0.35f),
-                        modifier = Modifier.size(16.dp),
+                    Text(
+                        "详情",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.5.sp,
+                        color = p.faint,
                     )
                 }
             }

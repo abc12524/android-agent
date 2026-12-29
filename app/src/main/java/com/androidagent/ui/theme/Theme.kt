@@ -6,83 +6,99 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * 浅色：聊天底纯白，设置底 #F5F5F6，品牌蓝 #426EFE
- * 深色：聊天底 #151517，卡片 #1E1E21，主色提亮到 #7B93FF
+ * 终端风格主题（对标 shell-tool Rich TUI）：
+ *   浅色：白底 #FFFFFF / 页面底 #FAFAFA，主强调 cyan-700 #0E7490
+ *   深色：背景 #0D0D0D、抬升面 #141414、描边 #3A3A3F，主强调 bold cyan #22D3EE
+ * Material ColorScheme 字段齐全，设置页的 surfaceContainer* / outlineVariant 均有对比度。
  */
 private val LightScheme = lightColorScheme(
-    primary = Brand,
-    onPrimary = Color.White,
-    primaryContainer = BrandSoft,
-    onPrimaryContainer = BrandInk,
-    secondary = Ink3,
+    primary = LightTerminalColors.accent,
+    onPrimary = LightTerminalColors.onAccent,
+    primaryContainer = Color(0xFFE0F7FA),
+    onPrimaryContainer = Color(0xFF0B4F5C),
+    secondary = LightTerminalColors.muted,
     onSecondary = Color.White,
-    tertiary = Brand,
-    background = Color.White,
-    onBackground = Ink,
-    surface = Color.White,
-    onSurface = Ink,
-    surfaceVariant = FieldBg,
-    onSurfaceVariant = Ink3,
-    // 设置页底色：卡片用 surface（白），页面底用 surfaceContainerLowest（#F5F5F6）
-    surfaceContainerLowest = SettingsBg,
+    tertiary = LightTerminalColors.accentSoft,
+    onTertiary = Color.White,
+    background = LightTerminalColors.background,
+    onBackground = LightTerminalColors.text,
+    surface = LightTerminalColors.elevated,
+    onSurface = LightTerminalColors.text,
+    surfaceVariant = LightTerminalColors.hover,
+    onSurfaceVariant = LightTerminalColors.muted,
+    surfaceContainerLowest = Color(0xFFF5F5F6),
+    surfaceContainerLow = Color(0xFFFAFAFA),
     surfaceContainer = Color(0xFFFBFBFC),
-    surfaceContainerHigh = Color(0xFFEDEDEF),
-    outline = Color(0xFFE3E3E6),
-    outlineVariant = HairLine,
-    error = Color(0xFFD93025),
+    surfaceContainerHigh = Color(0xFFF1F1F3),
+    surfaceContainerHighest = LightTerminalColors.hover,
+    outline = Color(0xFFD4D4D8),
+    outlineVariant = LightTerminalColors.border,
+    error = LightTerminalColors.err,
     onError = Color.White,
 )
 
 private val DarkScheme = darkColorScheme(
-    primary = BrandDark,
-    onPrimary = Color(0xFF0B0B0D),
-    primaryContainer = Color(0xFF262A3A),
-    onPrimaryContainer = Color(0xFFC7D0FF),
-    secondary = InkDark3,
-    onSecondary = Color(0xFF0B0B0D),
-    tertiary = BrandDark,
-    background = DarkBg,
-    onBackground = InkDark,
-    surface = DarkSurface,
-    onSurface = InkDark,
-    surfaceVariant = DarkField,
-    onSurfaceVariant = InkDark3,
-    surfaceContainerLowest = SettingsBgDark,
-    surfaceContainer = Color(0xFF18181B),
-    surfaceContainerHigh = Color(0xFF26262A),
-    outline = Color(0xFF3A3A40),
-    outlineVariant = DarkHair,
-    error = Color(0xFFFF6B5E),
-    onError = Color(0xFF1A0A08),
+    primary = DarkTerminalColors.accent,
+    onPrimary = DarkTerminalColors.onAccent,
+    primaryContainer = Color(0xFF0F3B42),
+    onPrimaryContainer = DarkTerminalColors.accentSoft,
+    secondary = DarkTerminalColors.muted,
+    onSecondary = DarkTerminalColors.onAccent,
+    tertiary = DarkTerminalColors.accentSoft,
+    onTertiary = DarkTerminalColors.onAccent,
+    background = DarkTerminalColors.background,
+    onBackground = DarkTerminalColors.text,
+    surface = DarkTerminalColors.elevated,
+    onSurface = DarkTerminalColors.text,
+    surfaceVariant = DarkTerminalColors.hover,
+    onSurfaceVariant = DarkTerminalColors.muted,
+    surfaceContainerLowest = DarkTerminalColors.sidebar,
+    surfaceContainerLow = DarkTerminalColors.background,
+    surfaceContainer = DarkTerminalColors.elevated,
+    surfaceContainerHigh = DarkTerminalColors.hover,
+    surfaceContainerHighest = DarkTerminalColors.selected,
+    outline = DarkTerminalColors.panelBorder,
+    outlineVariant = DarkTerminalColors.border,
+    error = DarkTerminalColors.err,
+    onError = DarkTerminalColors.onAccent,
 )
 
-/** 正文 16sp / 行高 26sp，与截图里的消息行距一致 */
+/** 终端紧凑排布：正文 15sp / 行高 23sp，元信息 12sp；等宽用于工具/状态/提示符 */
 private val AppTypography = Typography(
-    bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 26.sp),
-    bodyMedium = TextStyle(fontSize = 15.sp, lineHeight = 22.sp),
-    bodySmall = TextStyle(fontSize = 13.sp, lineHeight = 19.sp),
-    titleMedium = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Medium),
-    labelSmall = TextStyle(fontSize = 12.sp),
+    bodyLarge = TextStyle(fontSize = 15.sp, lineHeight = 23.sp),
+    bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 21.sp),
+    bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 18.sp),
+    titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+    labelSmall = TextStyle(
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
+        fontFamily = FontFamily.Monospace,
+    ),
 )
 
 @Composable
 fun AndroidAgentTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // 关闭 Material You 取色：品牌色必须固定为 #426EFE，否则壁纸会把它染掉
+    // 关闭 Material You 取色：终端配色必须固定，否则壁纸会把它染掉
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) DarkScheme else LightScheme
+    val palette = if (darkTheme) DarkTerminalColors else LightTerminalColors
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = AppTypography,
-        content = content
-    )
+    CompositionLocalProvider(LocalTerminalPalette provides palette) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = AppTypography,
+            content = content
+        )
+    }
 }

@@ -29,6 +29,14 @@ object AppRadii {
     val field = RoundedCornerShape(12.dp)
     /** 小标签 / 徽章 */
     val tag = RoundedCornerShape(6.dp)
+
+    // ---- 终端风格结构件 ----
+    /** 工具调用圆角面板（Rich box.ROUNDED 的移动端映射） */
+    val panel = RoundedCornerShape(12.dp)
+    /** 输入框 / 状态块等终端容器 */
+    val terminal = RoundedCornerShape(10.dp)
+    /** 终端内联小元素（提示符、附件条） */
+    val terminalSmall = RoundedCornerShape(6.dp)
 }
 
 object AppSpacing {

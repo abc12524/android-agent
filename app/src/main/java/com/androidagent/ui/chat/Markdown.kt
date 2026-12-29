@@ -64,6 +64,7 @@ import com.mikepenz.markdown.model.markdownAlertColors
 import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.markdownPadding
 import com.mikepenz.markdown.model.rememberMarkdownState
+import com.androidagent.ui.theme.LocalTerminalPalette
 import dev.snipme.highlights.Highlights
 import dev.snipme.highlights.model.BoldHighlight
 import dev.snipme.highlights.model.ColorHighlight
@@ -76,11 +77,11 @@ import org.intellij.markdown.flavours.gfm.GFMTokenTypes
 
 // ==================== Markdown 渲染 ====================
 //
-// 视觉对齐 DeepSeek 2.7.1 官方客户端：
-//   正文 16sp / 行高 1.75 / 段间距 12dp
-//   代码块 底 #F7F7F8、圆角 12dp、无边框；头部高 48dp（左语言标签 13sp、右「复制」）+ 1dp 内缩分隔线
-//   代码正文 等宽 13sp / 行高 22sp，语法高亮
-//   行内代码 浅灰 chip；分隔线 90% 居中；表格自定义列宽
+// 终端 TUI 风格（对标 shell-tool 的 Rich 输出）：
+//   正文 15sp / 行高 23sp、段间距 8dp（紧凑但不挤）
+//   标题左对齐加粗（对齐 console.flatten_headings 的语义），不走居中大字
+//   代码块 等宽 12.5sp / 行高 19sp，底 #141414、描边 #232326（浅色白底 + 灰边）
+//   行内代码用 accent cyan；分隔线用边框色；表格等宽紧凑尺寸
 
 @Composable
 internal fun MarkdownBody(content: String, fillWidth: Boolean = true) {
@@ -134,65 +135,66 @@ internal fun MarkdownBody(content: String, fillWidth: Boolean = true) {
     }
 }
 
-/** 正文/列表 16sp·行高 1.75；代码等宽 13/22；标题收窄到 22 以下，避免 m3 默认 57sp 撑爆正文 */
+/** 正文/列表 15sp·行高 23sp；代码等宽 12.5/19；标题左对齐加粗、层级收窄 */
 @Composable
 private fun chatMarkdownTypography(): MarkdownTypography {
-    val cs = MaterialTheme.colorScheme
+    val p = LocalTerminalPalette.current
     val body = TextStyle(
-        fontSize = 16.sp,
-        lineHeight = 28.sp,
-        color = cs.onSurface,
+        fontSize = 15.sp,
+        lineHeight = 23.sp,
+        color = p.text,
     )
     val mono = TextStyle(
         fontFamily = FontFamily.Monospace,
-        fontSize = 13.sp,
-        lineHeight = 22.sp,
-        color = cs.onSurface,
+        fontSize = 12.5.sp,
+        lineHeight = 19.sp,
+        color = p.text,
     )
     return markdownTypography(
         text = body,
         paragraph = body,
         list = body,
-        bullet = body.copy(color = cs.onSurface.copy(alpha = 0.75f)),
-        ordered = body.copy(color = cs.onSurface.copy(alpha = 0.75f)),
-        quote = body.copy(color = cs.onSurfaceVariant),
+        bullet = body.copy(color = p.muted),
+        ordered = body.copy(color = p.muted),
+        quote = body.copy(color = p.textSecondary),
         code = mono,
-        inlineCode = mono.copy(fontSize = 14.5.sp, lineHeight = 22.sp),
-        h1 = body.copy(fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold),
-        h2 = body.copy(fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold),
-        h3 = body.copy(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold),
-        h4 = body.copy(fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
-        h5 = body.copy(fontSize = 16.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold),
-        h6 = body.copy(fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
-        table = body.copy(fontSize = 14.sp, lineHeight = 21.sp),
+        // 行内代码：accent cyan（对齐 THEME["markdown.code"]）
+        inlineCode = mono.copy(fontSize = 13.sp, lineHeight = 20.sp, color = p.accent),
+        // 标题降级为左对齐加粗独立行（对齐 flatten_headings）
+        h1 = body.copy(fontSize = 19.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold),
+        h2 = body.copy(fontSize = 17.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold),
+        h3 = body.copy(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold),
+        h4 = body.copy(fontSize = 15.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold),
+        h5 = body.copy(fontSize = 15.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold),
+        h6 = body.copy(fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
+        table = mono.copy(fontSize = 12.sp, lineHeight = 18.sp),
     )
 }
 
-/** 代码块底色 / 行内 chip 底色 / 分隔线颜色 */
+/** 代码块底色 / 行内 chip 底色 / 分隔线颜色（终端深色 #141414 + #232326） */
 @Composable
 private fun chatMarkdownColors(): MarkdownColors {
-    val cs = MaterialTheme.colorScheme
-    val dark = cs.surface.luminance() < 0.5f
+    val p = LocalTerminalPalette.current
     return DefaultMarkdownColors(
-        text = cs.onSurface,
-        codeBackground = if (dark) Color(0xFF1E1E20) else Color(0xFFF7F7F8),
-        inlineCodeBackground = if (dark) Color(0xFF26262A) else Color(0xFFF2F2F3),
-        dividerColor = if (dark) Color(0xFF2C2C2E) else Color(0xFFEAEAEC),
+        text = p.text,
+        codeBackground = p.elevated,
+        inlineCodeBackground = p.hover,
+        dividerColor = p.border,
         tableBackground = Color.Transparent,
         alert = markdownAlertColors(),
     )
 }
 
-/** 块间距 12dp（官方段落间距），列表缩进 18dp */
+/** 块间距 8dp（终端紧凑排布），列表缩进 16dp */
 @Composable
 private fun chatMarkdownPadding(): MarkdownPadding = markdownPadding(
-    block = 12.dp,
-    list = 6.dp,
-    listItemTop = 4.dp,
-    listItemBottom = 4.dp,
-    listIndent = 18.dp,
+    block = 8.dp,
+    list = 4.dp,
+    listItemTop = 3.dp,
+    listItemBottom = 3.dp,
+    listIndent = 16.dp,
     codeBlock = PaddingValues(0.dp),
-    blockQuote = PaddingValues(horizontal = 12.dp),
+    blockQuote = PaddingValues(horizontal = 10.dp),
     blockQuoteText = PaddingValues(vertical = 2.dp),
 )
 
@@ -212,14 +214,14 @@ private fun ChatCodeBlock(model: MarkdownComponentModel, fence: Boolean) {
     }
 }
 
-/** 代码块外壳：头部（语言 + 复制）+ 分隔线 + 高亮正文 */
+/** 代码块外壳：头部（语言 + 复制）+ 分隔线 + 高亮正文（终端面板样式） */
 @Composable
 private fun CodeSurface(code: String, language: String?, style: TextStyle) {
-    val cs = MaterialTheme.colorScheme
-    val dark = cs.surface.luminance() < 0.5f
-    val bg = if (dark) Color(0xFF1E1E20) else Color(0xFFF7F7F8)
-    val labelColor = cs.onSurface.copy(alpha = 0.45f)
-    val hairline = cs.onSurface.copy(alpha = if (dark) 0.10f else 0.07f)
+    val p = LocalTerminalPalette.current
+    val dark = p.background.luminance() < 0.5f
+    val bg = p.elevated
+    val labelColor = p.muted
+    val hairline = p.border
 
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
@@ -231,20 +233,22 @@ private fun CodeSurface(code: String, language: String?, style: TextStyle) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(bg),
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .border(1.dp, p.border, RoundedCornerShape(8.dp)),
     ) {
-        // 头部：语言标签（官方小写、13sp、灰）+ 右侧复制
+        // 头部：语言标签（等宽小写、灰）+ 右侧复制
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(48.dp)
-                .padding(horizontal = 20.dp),
+                .height(36.dp)
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = label,
-                fontSize = 13.sp,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
                 color = labelColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -252,7 +256,7 @@ private fun CodeSurface(code: String, language: String?, style: TextStyle) {
             )
             Row(
                 Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(6.dp))
                     .clickable {
                         clipboard.setText(AnnotatedString(code))
                         copied = true
@@ -261,24 +265,23 @@ private fun CodeSurface(code: String, language: String?, style: TextStyle) {
                             copied = false
                         }
                     }
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CopyGlyph(tint = labelColor, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(5.dp))
+                CopyGlyph(tint = labelColor, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(4.dp))
                 Text(
                     text = if (copied) "已复制" else "复制",
-                    fontSize = 13.sp,
+                    fontSize = 11.sp,
                     color = labelColor,
                 )
             }
         }
 
-        // 头身分隔线：左右内缩，与正文内边距对齐
+        // 头身分隔线
         Box(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
                 .height(1.dp)
                 .background(hairline),
         )
@@ -289,7 +292,7 @@ private fun CodeSurface(code: String, language: String?, style: TextStyle) {
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
         )
     }
 }
@@ -348,10 +351,10 @@ private fun highlightCode(code: String, language: String?, dark: Boolean): Annot
     }.getOrElse { AnnotatedString(code) }
 }
 
-/** 分隔线：官方是 90% 宽、居中、1dp */
+/** 分隔线：终端细边框色，90% 宽居中 */
 @Composable
 private fun RuleDivider() {
-    val color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f)
+    val color = LocalTerminalPalette.current.border
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Box(
             Modifier
@@ -367,11 +370,11 @@ private fun RuleDivider() {
 /** 内容自适应的 markdown 表格：外边框 + 行分隔线，列宽按单元格文本估算。 */
 @Composable
 private fun AutoSizedTable(model: MarkdownComponentModel) {
-    val cs = MaterialTheme.colorScheme
-    val line = cs.outline.copy(alpha = 0.6f)
-    val headerBg = cs.surfaceVariant.copy(alpha = 0.55f)
-    val bodyBg = cs.surfaceVariant.copy(alpha = 0.22f)
-    val shape = RoundedCornerShape(10.dp)
+    val p = LocalTerminalPalette.current
+    val line = p.border
+    val headerBg = p.hover
+    val bodyBg = p.elevated
+    val shape = RoundedCornerShape(8.dp)
     val src = model.content
     val style = model.typography.table
     val density = LocalDensity.current

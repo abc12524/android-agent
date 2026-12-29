@@ -8,6 +8,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,11 +50,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.androidagent.data.model.Message
+import com.androidagent.ui.theme.AppRadii
+import com.androidagent.ui.theme.LocalTerminalPalette
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -379,7 +383,8 @@ internal fun StreamChatList(
     val display = state.messages.filter { msg ->
         val injected = msg.role == Message.ROLE_INJECT ||
             (msg.role == "user" && msg.content.startsWith("[自动检索的候选记忆"))
-        msg.role != "system" && (!injected || state.showInjected)
+        val isWarning = msg.role == Message.ROLE_INJECT && msg.content.contains("<user_warning>")
+        msg.role != "system" && (!injected || state.showInjected || isWarning)
     }
     val streamItems = remember(display) { groupStreamItems(display) }
 
@@ -396,9 +401,9 @@ internal fun StreamChatList(
 
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 2.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(top = 10.dp, bottom = 4.dp),
     ) {
         items(streamItems.size, key = { index ->
             when (val it = streamItems[index]) {
@@ -443,6 +448,8 @@ internal fun StreamChatList(
                     costOut = state.costOut,
                     family = state.modelFamily,
                     balance = state.balance,
+                    contextUsed = state.contextUsed,
+                    contextLimit = state.contextLimit,
                 )
             }
         }
@@ -469,33 +476,29 @@ internal fun ThinkingTrace(
     }
     if (visible.isEmpty()) return
 
-    val cs = MaterialTheme.colorScheme
+    val p = LocalTerminalPalette.current
     var expanded by rememberSaveable { mutableStateOf(true) }
     val toolCount = visible.count { it.kind == StepKind.TOOL }
+    val header = if (toolCount > 0) "思考过程 · $toolCount 次工具调用" else "思考过程"
 
     Column(Modifier.fillMaxWidth()) {
-        if (!expanded) {
-            Row(
-                Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { expanded = true }
-                    .padding(vertical = 4.dp, horizontal = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    if (toolCount > 0) "思考过程 · $toolCount 次工具调用" else "思考过程",
-                    fontSize = 12.sp,
-                    color = cs.onSurfaceVariant.copy(alpha = 0.7f),
-                )
-                Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = "展开",
-                    tint = cs.onSurfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-            return@Column
+        // 思考折叠头：▸ 收起 / ▾ 展开，等宽灰字（对齐 ev_reasoning_header 的移动端形态）
+        Row(
+            Modifier
+                .clip(AppRadii.terminalSmall)
+                .clickable { expanded = !expanded }
+                .padding(vertical = 4.dp, horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                (if (expanded) "▾ " else "▸ ") + header,
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace,
+                color = p.muted,
+            )
         }
+
+        if (!expanded) return@Column
 
         // 循环内必须给每个工具块独立的 composition key，否则 rememberSaveable
         // 会生成重复 key，多步工具调用时直接抛异常闪退。
@@ -506,19 +509,6 @@ internal fun ThinkingTrace(
                     ToolBlock(step, showToolEdit)
                 }
             }
-        }
-
-        if (visible.size >= 3) {
-            Text(
-                "收起思考",
-                fontSize = 11.sp,
-                color = cs.onSurfaceVariant.copy(alpha = 0.45f),
-                modifier = Modifier
-                    .align(Alignment.End)
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable { expanded = false }
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            )
         }
 
         if (showToolCalls && media.isNotEmpty()) {
@@ -551,13 +541,15 @@ internal fun ThinkingTrace(
 @Composable
 private fun ThinkText(text: String) {
     if (text.isBlank()) return
-    val cs = MaterialTheme.colorScheme
+    val p = LocalTerminalPalette.current
     SelectionContainer {
         Text(
             text = text,
-            fontSize = 13.sp,
-            lineHeight = 20.sp,
-            color = cs.onSurfaceVariant.copy(alpha = 0.75f),
+            fontSize = 12.5.sp,
+            lineHeight = 19.sp,
+            fontFamily = FontFamily.Monospace,
+            fontStyle = FontStyle.Italic,
+            color = p.muted,
             modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
         )
     }
@@ -565,66 +557,66 @@ private fun ThinkText(text: String) {
 
 @Composable
 private fun ToolBlock(step: TraceStep, showToolEdit: Boolean) {
-    val cs = MaterialTheme.colorScheme
-    val dark = cs.surface.luminance() < 0.5f
+    val p = LocalTerminalPalette.current
     var expanded by rememberSaveable(step.callId ?: step.title) { mutableStateOf(true) }
     var detail by remember { mutableStateOf(false) }
+    val borderColor = if (step.failed) p.err else p.panelBorder
 
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .clickable { expanded = !expanded }
-                .padding(vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            StatusDot(step)
-            if (step.running || step.failed) Spacer(Modifier.width(6.dp))
-            Text(
-                step.title,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = cs.onSurfaceVariant.copy(alpha = 0.85f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(2.dp))
-            Icon(
-                if (expanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = if (expanded) "收起" else "展开",
-                tint = cs.onSurfaceVariant.copy(alpha = 0.45f),
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                "详情",
-                fontSize = 11.sp,
-                color = cs.onSurfaceVariant.copy(alpha = 0.45f),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable { detail = true }
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            )
-        }
-
-        if (expanded) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp)
-                    .animateContentSize(tween(180)),
-                shape = RoundedCornerShape(10.dp),
-                color = if (dark) cs.surfaceVariant.copy(alpha = 0.35f) else Color.White,
-                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.35f)),
+    // 工具调用 = shell-tool/events.py 的 _tool_panel：圆角边框面板、标题左对齐 ▸ 工具名、
+    // 右下状态徽标（✓ 完成 绿 / ✗ 失败 红并让描边变红）。
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp)
+            .animateContentSize(tween(160)),
+        shape = AppRadii.panel,
+        color = p.elevated,
+        border = BorderStroke(1.dp, borderColor),
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                    val edit = step.edit
-                    if (edit != null && showToolEdit) {
-                        ScriptDiffView(edit, step.body)
-                    } else {
-                        TerminalView(step)
-                    }
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .clip(AppRadii.terminalSmall)
+                        .clickable { expanded = !expanded }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        (if (expanded) "▾ " else "▸ ") + step.title,
+                        fontSize = 12.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = p.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    "详情",
+                    fontSize = 10.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = p.faint,
+                    modifier = Modifier
+                        .clip(AppRadii.terminalSmall)
+                        .clickable { detail = true }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                ToolStatusBadge(step)
+            }
+
+            if (expanded) {
+                Spacer(Modifier.height(6.dp))
+                val edit = step.edit
+                if (edit != null && showToolEdit) {
+                    ScriptDiffView(edit, step.body)
+                } else {
+                    TerminalView(step)
                 }
             }
         }
@@ -645,74 +637,149 @@ private fun ToolBlock(step: TraceStep, showToolEdit: Boolean) {
     }
 }
 
+/** 工具面板右下/标题右侧状态徽标：… 运行中 / ✓ 完成 / ✗ 失败 */
 @Composable
-private fun StatusDot(step: TraceStep) {
-    val cs = MaterialTheme.colorScheme
+private fun ToolStatusBadge(step: TraceStep) {
+    val p = LocalTerminalPalette.current
     when {
         step.running -> {
             val transition = rememberInfiniteTransition(label = "toolRunning")
             val alpha by transition.animateFloat(
-                initialValue = 0.25f,
+                initialValue = 0.35f,
                 targetValue = 1f,
                 animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
                 label = "dotAlpha",
             )
-            Box(Modifier.size(7.dp).clip(CircleShape).background(cs.primary.copy(alpha = alpha)))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(p.warn.copy(alpha = alpha)))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    "… 运行中",
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = p.warn.copy(alpha = alpha),
+                )
+            }
         }
-        step.failed -> Box(Modifier.size(7.dp).clip(CircleShape).background(cs.error))
-        else -> Unit
+        step.failed -> Text(
+            "✗ 失败",
+            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            color = p.err,
+        )
+        else -> Text(
+            "✓ 完成",
+            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace,
+            color = p.ok,
+        )
     }
+}
+
+/** 扁平参数 JSON → 一行 `k=v · k=v`（对应 events.py 的 _compact_view） */
+private fun compactArgs(argsJson: String): String? {
+    if (argsJson.isBlank()) return null
+    val o = try {
+        JSONObject(argsJson)
+    } catch (_: Exception) {
+        return null
+    }
+    if (o.length() == 0) return null
+    val pairs = mutableListOf<String>()
+    val keys = o.keys()
+    while (keys.hasNext()) {
+        val k = keys.next()
+        val v = o.opt(k) ?: continue
+        if (v is JSONObject || v is JSONArray) return null
+        val text = if (v is String) {
+            if (v.matches(Regex("^[\\w\\u4e00-\\u9fff./:@~^+-]+$"))) v
+            else JSONObject.quote(v)
+        } else v.toString()
+        pairs.add("$k=$text")
+    }
+    if (pairs.isEmpty()) return null
+    val one = pairs.joinToString("  ·  ")
+    return if (one.length > 140) one.take(139) + "…" else one
 }
 
 @Composable
 private fun TerminalView(step: TraceStep) {
-    val cs = MaterialTheme.colorScheme
+    val p = LocalTerminalPalette.current
     var full by rememberSaveable(step.callId ?: step.title) { mutableStateOf(false) }
     val lines = remember(step.body) { step.body.lines() }
-    val limit = 26
-    val shown = if (full || lines.size <= limit) step.body else lines.take(limit).joinToString("\n")
+    // 结果默认最多 20 行（对齐 events.py 的 _RESULT_MAX_LINES）
+    val limit = 20
+    val clipped = !full && lines.size > limit
+    val shown = if (!clipped) step.body else lines.take(limit).joinToString("\n")
+    val argsLine = remember(step.argsJson, step.command) {
+        if (step.command.isBlank()) compactArgs(step.argsJson) else null
+    }
 
     SelectionContainer {
         Column {
-            if (step.command.isNotBlank()) {
+            if (argsLine != null) {
                 Text(
-                    "$ " + step.command,
+                    argsLine,
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp,
-                    color = cs.onSurface,
+                    fontSize = 11.5.sp,
+                    lineHeight = 17.sp,
+                    color = p.muted,
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(4.dp))
+            }
+            if (step.command.isNotBlank()) {
+                Row {
+                    Text(
+                        "$",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = p.accent,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        step.command,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        color = p.textSecondary,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
             }
             when {
                 step.running && step.body.isBlank() -> Text(
-                    "执行中…",
+                    "… 运行中",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
-                    color = cs.onSurfaceVariant.copy(alpha = 0.6f),
+                    color = p.warn,
                 )
                 step.body.isBlank() -> Text(
-                    "(无输出)",
+                    "（空）",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
-                    color = cs.onSurfaceVariant.copy(alpha = 0.6f),
+                    color = p.muted,
                 )
                 else -> Text(
                     shown,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
                     lineHeight = 18.sp,
-                    color = cs.onSurface.copy(alpha = 0.88f),
+                    color = p.text,
                 )
             }
-            if (!full && lines.size > limit) {
+            if (clipped) {
+                // 对齐 _clipped/_clip_lines 的折叠提示：… 等 N 行
                 Text(
-                    "展开全部（${lines.size} 行）",
+                    "… 等 ${lines.size - limit} 行",
+                    fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
-                    color = cs.primary.copy(alpha = 0.75f),
+                    color = p.muted,
                     modifier = Modifier
                         .padding(top = 6.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(AppRadii.terminalSmall)
                         .clickable { full = true }
                         .padding(horizontal = 4.dp, vertical = 2.dp),
                 )
@@ -723,10 +790,11 @@ private fun TerminalView(step: TraceStep) {
 
 @Composable
 private fun ScriptDiffView(edit: ScriptEdit, fallbackBody: String) {
-    val cs = MaterialTheme.colorScheme
+    val p = LocalTerminalPalette.current
     var full by rememberSaveable(edit.file + edit.action) { mutableStateOf(false) }
     val lines = remember(edit.diff) { edit.diff.lines().filter { it.isNotBlank() } }
-    val limit = 60
+    // script 编辑 diff 放宽到 30 行（对齐 _RESULT_DIFF_MAX_LINES）
+    val limit = 30
 
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -734,27 +802,29 @@ private fun ScriptDiffView(edit: ScriptEdit, fallbackBody: String) {
                 edit.file.ifBlank { "(未命名文件)" },
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.5.sp,
-                color = cs.onSurfaceVariant.copy(alpha = 0.8f),
+                fontWeight = FontWeight.Bold,
+                color = p.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             if (edit.added > 0) {
-                Text("+${edit.added}", fontSize = 11.sp, color = diffAddColor())
+                Text("+${edit.added}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = p.ok)
             }
             if (edit.removed > 0) {
                 Spacer(Modifier.width(4.dp))
-                Text("−${edit.removed}", fontSize = 11.sp, color = diffRemoveColor())
+                Text("−${edit.removed}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = p.err)
             }
             if (edit.dryRun) {
                 Spacer(Modifier.width(6.dp))
                 Text(
                     "预览",
                     fontSize = 10.sp,
-                    color = cs.onSurfaceVariant.copy(alpha = 0.6f),
+                    fontFamily = FontFamily.Monospace,
+                    color = p.warn,
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
-                        .background(cs.surfaceVariant.copy(alpha = 0.5f))
+                        .border(1.dp, p.border, RoundedCornerShape(4.dp))
                         .padding(horizontal = 4.dp, vertical = 1.dp),
                 )
             }
@@ -771,10 +841,10 @@ private fun ScriptDiffView(edit: ScriptEdit, fallbackBody: String) {
                 fontFamily = FontFamily.Monospace,
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
-                color = cs.onSurface.copy(alpha = 0.85f),
+                color = p.textSecondary,
             )
         } else {
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(4.dp))
             SelectionContainer {
                 Column(Modifier.fillMaxWidth()) {
                     lines.take(if (full) lines.size else limit).forEach { line ->
@@ -784,12 +854,13 @@ private fun ScriptDiffView(edit: ScriptEdit, fallbackBody: String) {
             }
             if (!full && lines.size > limit) {
                 Text(
-                    "展开全部 diff（${lines.size} 行）",
+                    "… 等 ${lines.size - limit} 行",
+                    fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
-                    color = cs.primary.copy(alpha = 0.75f),
+                    color = p.muted,
                     modifier = Modifier
                         .padding(top = 6.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(AppRadii.terminalSmall)
                         .clickable { full = true }
                         .padding(horizontal = 4.dp, vertical = 2.dp),
                 )
@@ -798,10 +869,10 @@ private fun ScriptDiffView(edit: ScriptEdit, fallbackBody: String) {
     }
 }
 
+/** unified diff 着色（对齐 events.py 的 _diff_text）：文件头加粗 / @@ 青 / + 绿 / - 红 / 上下文灰 */
 @Composable
 private fun DiffLine(line: String) {
-    val cs = MaterialTheme.colorScheme
-    val dark = cs.surface.luminance() < 0.5f
+    val p = LocalTerminalPalette.current
     val added = line.startsWith("+") && !line.startsWith("+++")
     val removed = line.startsWith("-") && !line.startsWith("---")
     val hunk = line.startsWith("@@")
@@ -809,16 +880,16 @@ private fun DiffLine(line: String) {
         line.startsWith("diff ") || line.startsWith("index ")
 
     val fg = when {
-        added -> diffAddColor()
-        removed -> diffRemoveColor()
-        meta -> cs.onSurfaceVariant.copy(alpha = 0.45f)
-        hunk -> cs.onSurfaceVariant.copy(alpha = 0.7f)
-        else -> cs.onSurface.copy(alpha = 0.82f)
+        added -> p.ok
+        removed -> p.err
+        meta -> p.textSecondary
+        hunk -> p.accent
+        else -> p.muted
     }
     val bg = when {
-        added -> if (dark) Color(0x3381C784) else Color(0x122E7D32)
-        removed -> if (dark) Color(0x33E57373) else Color(0x12C62828)
-        hunk -> cs.surfaceVariant.copy(alpha = 0.35f)
+        added -> p.ok.copy(alpha = 0.08f)
+        removed -> p.err.copy(alpha = 0.08f)
+        hunk -> p.accent.copy(alpha = 0.06f)
         else -> Color.Transparent
     }
 
@@ -827,6 +898,7 @@ private fun DiffLine(line: String) {
         fontFamily = FontFamily.Monospace,
         fontSize = 11.5.sp,
         lineHeight = 17.sp,
+        fontWeight = if (meta) FontWeight.Bold else FontWeight.Normal,
         color = fg,
         modifier = Modifier
             .fillMaxWidth()
@@ -835,34 +907,24 @@ private fun DiffLine(line: String) {
     )
 }
 
-@Composable
-private fun diffAddColor(): Color {
-    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    return if (dark) Color(0xFF81C784) else Color(0xFF2E7D32)
-}
-
-@Composable
-private fun diffRemoveColor(): Color {
-    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    return if (dark) Color(0xFFE57373) else Color(0xFFC62828)
-}
-
-/** 流式中的思考流：灰色推理文本 + 正文，无卡片 */
+/** 流式中的思考流：灰色斜体等宽推理文本 + 正文，无卡片 */
 @Composable
 internal fun StreamingTraceBlock(
     content: String,
     reasoning: String,
     showReasoning: Boolean,
 ) {
-    val cs = MaterialTheme.colorScheme
+    val p = LocalTerminalPalette.current
     Column(Modifier.fillMaxWidth()) {
         if (reasoning.isNotBlank() && showReasoning) {
             SelectionContainer {
                 Text(
                     reasoning,
-                    fontSize = 13.sp,
-                    lineHeight = 20.sp,
-                    color = cs.onSurfaceVariant.copy(alpha = 0.75f),
+                    fontSize = 12.5.sp,
+                    lineHeight = 19.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontStyle = FontStyle.Italic,
+                    color = p.muted,
                     maxLines = 12,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -875,16 +937,17 @@ internal fun StreamingTraceBlock(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 StreamingDots()
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 Text(
                     "正在思考…",
                     fontSize = 12.sp,
-                    color = cs.onSurfaceVariant.copy(alpha = 0.6f),
+                    fontFamily = FontFamily.Monospace,
+                    color = p.muted,
                 )
             }
         } else {
             MarkdownBody(content)
-            BlinkingCursor(color = cs.onSurfaceVariant.copy(alpha = 0.6f))
+            BlinkingCursor(color = p.muted)
         }
     }
 }

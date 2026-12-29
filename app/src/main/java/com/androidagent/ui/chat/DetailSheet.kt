@@ -21,12 +21,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.androidagent.ui.theme.LocalTerminalPalette
 
 /**
- * 通用「完整详情」底部面板 — 对标 kelivo 的 showModalBottomSheet
- * （约 60% 高、可滚动/选中全文、顶部拖拽把手）。
- *
- * 供工具执行结果与 ov-search 复用：点击对应卡片行 → 弹出完整正文。
+ * 通用「完整详情」底部面板（终端风格）— 供工具执行结果与 ov-search 复用：
+ * 点击对应工具面板的「详情」→ 弹出完整参数/结果正文。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -35,29 +34,30 @@ internal fun DetailSheet(
     body: String,
     onDismiss: () -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
+    val p = LocalTerminalPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = cs.surface,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
+        containerColor = p.elevated,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = p.panelBorder) },
     ) {
         Column(Modifier.padding(horizontal = 16.dp)) {
             Text(
-                title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = cs.onSurface,
+                "▸ $title",
+                fontSize = 13.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                color = p.accent,
                 modifier = Modifier.padding(bottom = 12.dp),
             )
             SelectionContainer {
                 Text(
                     body,
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     fontFamily = FontFamily.Monospace,
-                    lineHeight = 19.sp,
-                    color = cs.onSurfaceVariant,
+                    lineHeight = 18.sp,
+                    color = p.textSecondary,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 480.dp)

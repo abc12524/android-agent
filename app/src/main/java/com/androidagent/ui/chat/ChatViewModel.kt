@@ -12,6 +12,7 @@ import com.androidagent.data.db.AppDatabase
 import com.androidagent.data.api.DeepSeekClient
 import com.androidagent.data.model.ChatSession
 import com.androidagent.data.model.Message
+import com.androidagent.data.model.TodoItem
 import com.androidagent.engine.ChatEngine
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
@@ -49,7 +50,11 @@ data class ChatUiState(
     val newUi: Boolean = true,
     val showReasoning: Boolean = true,
     val showToolCalls: Boolean = true,
-    val showToolEdit: Boolean = true
+    val showToolEdit: Boolean = true,
+    /** 当前会话中未完成的待办（pending / in_progress），用于底部待办面板 */
+    val todoItems: List<TodoItem> = emptyList(),
+    /** 当前会话 ID，用于状态行会话号显示 */
+    val sessionId: String = ""
 )
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
@@ -127,7 +132,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (sessionId == currentSessionId || uiState.isLoading) return
         currentSessionId = sessionId
         isSessionReady = true
-        uiState = uiState.copy(messages = emptyList(), error = null)
+        uiState = uiState.copy(messages = emptyList(), todoItems = emptyList(), error = null, sessionId = sessionId)
         loadMessages()
     }
 
@@ -138,8 +143,22 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val newId = engine.createSession()
             currentSessionId = newId
             isSessionReady = true
-            uiState = uiState.copy(messages = emptyList())
+            uiState = uiState.copy(messages = emptyList(), todoItems = emptyList(), sessionId = newId)
             loadMessages()
+        }
+    }
+
+    /** 刷新当前会话未完成待办（pending / in_progress）：加载消息与工具执行后调用 */
+    private suspend fun refreshTodos(sid: String) {
+        if (sid.isBlank()) return
+        val items = try {
+            db.todoDao().getItemsBySession(sid)
+                .filter { it.status == "pending" || it.status == "in_progress" }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (currentSessionId == sid) {
+            uiState = uiState.copy(todoItems = items)
         }
     }
 
@@ -210,8 +229,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     contextUsed = messages.lastOrNull {
                         it.role == "assistant" && (it.promptTokens > 0 || it.completionTokens > 0)
                     }?.let { it.promptTokens + it.completionTokens } ?: 0,
-                    contextLimit = AppPreferences.contextWindowTokens
+                    contextLimit = AppPreferences.contextWindowTokens,
+                    sessionId = currentSessionId
                 )
+                // 待办面板数据：随消息刷新一并查询（切换会话进入 loadMessages 后会更新）
+                refreshTodos(currentSessionId)
                 // 会话尚未记录余额时，异步获取一次并写入该会话
                 if ((session?.balance).isNullOrBlank() && !uiState.isLoading) {
                     refreshBalance()
@@ -251,6 +273,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 AppPreferences.contextWindowTokens
                             }
                         )
+                        // 工具执行可能改动 work_state todo，完成后同步刷新待办面板
+                        refreshTodos(currentSessionId)
                         refreshBalance()
                     },
                     onFailure = { e ->
