@@ -102,4 +102,7 @@ dependencies {
     implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.45.0")
     // 代码块语法高亮（内部依赖 dev.snipme:highlights:1.1.0）
     implementation("com.mikepenz:multiplatform-markdown-renderer-code:0.45.0")
+
+    // JVM 单元测试（纯逻辑模块，不依赖 Android 运行时）
+    testImplementation("junit:junit:4.13.2")
 }

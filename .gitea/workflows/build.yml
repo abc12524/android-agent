@@ -14,6 +14,11 @@ name: Android Build (Gitea)
 on:
   workflow_dispatch:
     inputs:
+      ref:
+        description: '要构建的 git 分支/引用（默认 main）'
+        required: false
+        default: 'main'
+        type: string
       publish_release:
         description: '发布到 Gitea Release（填 false 只编译不发版）'
         required: false
@@ -36,7 +41,9 @@ jobs:
         run: |
           set -euo pipefail
           git config --global --add safe.directory '*'
-          git clone --depth 1 "${GITEA_URL}/${GITHUB_REPOSITORY}.git" .
+          REF="${{ github.event.inputs.ref }}"
+          [ -n "$REF" ] || REF="main"
+          git clone --depth 1 --branch "$REF" "${GITEA_URL}/${GITHUB_REPOSITORY}.git" .
           git log -1 --oneline
 
       - name: 🇨🇳 切换 Gradle 发行包到腾讯镜像
@@ -55,6 +62,9 @@ jobs:
             echo "TAG=v${VERSION}"
           } >> "$GITHUB_ENV"
           echo "版本号: ${VERSION}（Gitea 运行号 ${GITHUB_RUN_NUMBER}）"
+
+      - name: 🧪 单元测试
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace --init-script .gitea/mirrors.init.gradle
 
       - name: 🏗️ 构建 Debug APK（阿里云 Maven 镜像）
         run: ./gradlew clean assembleDebug --no-daemon --stacktrace --init-script .gitea/mirrors.init.gradle
