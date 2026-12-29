@@ -13,6 +13,13 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE sessionId = :sessionId ORDER BY timestamp ASC")
     suspend fun getMessagesBySessionSync(sessionId: String): List<Message>
 
+    /** 只取 id 大于指定消息后的历史（会话固定摘要后用于跳过旧消息）。 */
+    @Query("SELECT * FROM messages WHERE sessionId = :sessionId AND id > :afterId ORDER BY id ASC")
+    suspend fun getMessagesAfterId(sessionId: String, afterId: Long): List<Message>
+
+    @Query("SELECT * FROM messages WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): Message?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(message: Message): Long
 

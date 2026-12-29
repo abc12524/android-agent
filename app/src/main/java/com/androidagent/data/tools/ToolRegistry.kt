@@ -1,7 +1,9 @@
 package com.androidagent.data.tools
 
 import android.content.Context
+import com.androidagent.data.AppPreferences
 import com.androidagent.data.api.DeepSeekClient
+import java.io.File
 
 /**
  * 工具接口 — 对应 Python 版中每个工具函数
@@ -27,16 +29,20 @@ interface Tool {
  */
 class ToolRegistry(context: Context) {
 
+    private val appContext: Context = context.applicationContext ?: context
     private val tools = mutableMapOf<String, Tool>()
     /** 当前会话 ID，供会话相关工具使用 */
     var currentSessionId: String = ""
 
     init {
         // 注册工具族（每个族通过 action 参数分发子操作）+ skill 调用入口 + 远程 skill 仓库
+        // + work_state（todo/摘要）+ compress_context（交接压缩）
         register(SystemTool())
         register(PhoneTool(context, this))
         register(SkillTool(context))
         register(SkillHubTool(context))
+        register(WorkStateTool(context, this))
+        register(CompressContextTool(context, this))
     }
 
     fun register(tool: Tool) {
@@ -66,10 +72,10 @@ class ToolRegistry(context: Context) {
     }
 
     /**
-     * 执行工具调用
+     * 执行工具调用（所有工具结果的唯一出口）：统一做大输出落盘与截断。
      */
     suspend fun executeToolCall(functionName: String, argumentsJson: String): String {
-        return try {
+        val raw = try {
             val gson = com.google.gson.Gson()
             val args = gson.fromJson(argumentsJson, Map::class.java) as? Map<String, Any>
                 ?: emptyMap()
@@ -82,6 +88,26 @@ class ToolRegistry(context: Context) {
             }
         } catch (e: Exception) {
             "{\"error\": \"工具调用失败: ${e.message}\"}"
+        }
+        return applyOutputOverflow(raw)
+    }
+
+    /** 大工具输出落盘：超限时完整原文写 filesDir/tool_outputs/<UTC日期>/cmd_<hash>.txt。 */
+    private fun applyOutputOverflow(result: String): String {
+        return try {
+            if (!AppPreferences.toolOutputOverflow) return result
+            val maxChars = AppPreferences.toolOutputMaxChars
+            if (result.length <= maxChars) return result
+            val dir = File(appContext.filesDir, "tool_outputs")
+            ToolOutputOverflow.handle(
+                output = result,
+                outputDir = dir,
+                maxChars = maxChars,
+                enabled = true,
+                keepDays = AppPreferences.toolOutputKeepDays
+            ).output
+        } catch (_: Exception) {
+            result
         }
     }
 }

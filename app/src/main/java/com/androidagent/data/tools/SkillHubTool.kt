@@ -18,8 +18,9 @@ import kotlinx.coroutines.withContext
  *
  * action 分发（两段式）：
  *   - 不传 action                    → 返回子工具清单
- *   - action=list                    → 列出远程技能（含平台 / 依赖 / 是否已装）
+ *   - action=list                    → 列出远程技能（含平台 / 依赖 / 是否已装 / 版本）
  *   - action=install  + params{name} → 下载安装（覆盖安装，保留本地 config.json）
+ *   - action=update   + params{name?} → 更新指定技能（无 name 更新全部已装技能，记录 .hub.json）
  *   - action=disable  + params{name} → 下线（# status: disable，对 LLM 隐藏）
  *   - action=enable   + params{name} → 重新启用
  *   - action=remove   + params{name} → 删除技能文件（卸载）
@@ -33,8 +34,9 @@ class SkillHubTool(private val context: Context) : Tool {
     override val name: String = "skill_hub"
 
     private val subs = listOf(
-        SubTool("list", "列出远程可装技能", "list: 无参数，列出远程仓库技能（含平台 / 依赖 / 是否已装）", requiresParams = false),
+        SubTool("list", "列出远程可装技能", "list: 无参数，列出远程仓库技能（含平台 / 依赖 / 是否已装 / 版本）", requiresParams = false),
         SubTool("install", "下载并安装远程技能", "install: 参数 name 必填（远程技能名）；下载到 skills/<name>/ 并自动注册"),
+        SubTool("update", "更新已安装技能", "update: 参数 name 可选（指定技能名；省略则更新全部已装技能）；只下载 sha 变化的文件，保留 config.json"),
         SubTool("disable", "下线本地技能（对 LLM 隐藏）", "disable: 参数 name 必填；改写头部 # status: disable，文件保留"),
         SubTool("enable", "重新启用已下线技能", "enable: 参数 name 必填；改写头部 # status: enable"),
         SubTool("remove", "删除本地技能（卸载）", "remove: 参数 name 必填；直接删除技能文件"),
@@ -45,6 +47,7 @@ class SkillHubTool(private val context: Context) : Tool {
         get() = "远程技能仓库。子工具：" +
             subs.joinToString(" / ") { it.name } +
             "。list 查看可装技能；install + params{name} 下载安装；" +
+            "update 更新指定或全部已装技能（跳过未变文件，保留 config.json）；" +
             "disable 对 LLM 隐藏；enable 重新启用；remove 直接删除。" +
             "下载即信任其代码（会在进程内执行）。仓库地址可在设置中修改。"
 
@@ -63,6 +66,7 @@ class SkillHubTool(private val context: Context) : Tool {
                 when (action) {
                     "list" -> doList()
                     "install" -> doInstall((p["name"] as? String)?.trim().orEmpty())
+                    "update" -> doUpdate((p["name"] as? String)?.trim().orEmpty())
                     "disable" -> doSetEnabled((p["name"] as? String)?.trim().orEmpty(), false)
                     "enable" -> doSetEnabled((p["name"] as? String)?.trim().orEmpty(), true)
                     "remove" -> doRemove((p["name"] as? String)?.trim().orEmpty())
@@ -91,6 +95,8 @@ class SkillHubTool(private val context: Context) : Tool {
                 "requires" to s.requires,
                 "installed" to s.installed,
                 "enabled" to s.enabled,
+                "version" to s.version,
+                "installed_version" to s.installedVersion,
             )
         }
         val cfg = config()
@@ -103,7 +109,7 @@ class SkillHubTool(private val context: Context) : Tool {
                 "branch" to cfg.branchName,
                 "count" to items.size,
                 "skills" to items,
-                "note" to "install 安装；disable 隐藏；enable 启用；remove 删除"
+                "note" to "install 安装；update 更新；disable 隐藏；enable 启用；remove 删除"
             )
         )
     }
@@ -139,6 +145,39 @@ class SkillHubTool(private val context: Context) : Tool {
                         append(result.path)
                         append("/config.json")
                     }
+                )
+            )
+        )
+    }
+
+    private suspend fun doUpdate(name: String): String {
+        val results = repository().updateSkills(name.ifBlank { null })
+        val items = results.map { r ->
+            val m = linkedMapOf<String, Any?>(
+                "name" to r.name,
+                "updated" to r.updated,
+                "needs_update" to r.needsUpdate,
+                "action" to r.action,
+                "from_version" to r.fromVersion,
+                "to_version" to r.toVersion,
+                "files_written" to r.filesWritten,
+                "files_skipped" to r.filesSkipped,
+                "config_preserved" to r.configPreserved,
+            )
+            if (r.error != null) m["error"] = r.error
+            if (r.reason.isNotBlank()) m["reason"] = r.reason
+            m
+        }
+        val updatedCount = results.count { it.action == "updated" }
+        return gson.toJson(
+            mapOf(
+                "status" to "ok",
+                "result" to mapOf(
+                    "count" to results.size,
+                    "updated_count" to updatedCount,
+                    "results" to items,
+                    "items" to items,
+                    "note" to "update 只下载 sha 变化文件，保留 config.json；可用 list 查看版本"
                 )
             )
         )

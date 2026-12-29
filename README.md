@@ -9,16 +9,18 @@
 - AI 可自主调用设备上的工具完成任务
 - 对话历史持久化（Room 本地数据库）
 
-### 🛠️ 工具集（4 个大工具，两段式调用）
+### 🛠️ 工具集（6 个大工具，两段式调用）
 
-对外暴露 4 个大工具，子工具用 `action` 指定，调用参数只有 `{ action, params }`：
+对外暴露 6 个大工具，子工具用 `action` 指定，调用参数只有 `{ action, params }`：
 
 | 大工具 | 子工具 |
 |------|------|
 | `system_tool` | `shell` / `python` / `ssh`（`params.action=exec` / `upload` / `download`） |
 | `phone_tool` | `system_info` / `gps` / `notify` / `sound` / `rename_session` |
 | `skill` | 已注册的自建工具（子工具名即 skill 名，逐步披露）；`delete` 注销。脚本目录 `skills/` |
-| `skill_hub` | `list` / `install` / `disable` / `enable` / `remove` —— 从远程仓库（GitHub / Gitea）查看 / 下载 / 启停 / 卸载 skill |
+| `skill_hub` | `list` / `install` / `update` / `disable` / `enable` / `remove` —— 从远程仓库（GitHub / Gitea）查看 / 下载 / 更新 / 启停 / 卸载 skill |
+| `work_state` | `todo_list` / `todo_add` / `todo_update` / `summary_get` / `summary_edit` —— 会话待办（`#N` 短编号）与可编辑摘要版本（乐观锁 `base_version`，不压缩上下文） |
+| `compress_context` | 交接文档：`content` / `path` 至少一个；保存不可变摘要新版本并请求压缩当前上下文 |
 
 SSH 为原生 JSch 实现（一个 `ssh` 子工具覆盖执行 / 上传 / 下载；内置 Python 无 paramiko）；
 延时等待 / 对象存储 / OpenViking 读写通过 skill 提供（`wait` / `objstore` / `ov`）。
@@ -41,14 +43,34 @@ SSH 为原生 JSch 实现（一个 `ssh` 子工具覆盖执行 / 上传 / 下载
 - 运行在应用内置的 Python 3.13 环境；不内置任何 skill，全部从 skill 仓库安装，便于独立更新
 
 ### 🛰️ 远程 skill 仓库（skill_hub）
-- `skill_hub` 工具（`list` / `install` / `disable` / `enable` / `remove`）从 GitHub / Gitea 技能仓库查看 / 下载 / 启停 / 卸载 skill
+- `skill_hub` 工具（`list` / `install` / `update` / `disable` / `enable` / `remove`）从 GitHub / Gitea 技能仓库查看 / 下载 / 更新 / 启停 / 卸载 skill
 - 远程仓库根放 `index.json`（技能名 + 说明 + 平台 + 依赖索引），每个技能一个文件夹（入口 `skill.py` 与配置模板同目录）
 - 下载到本地 `skills/<名>/` 后**自动注册**，无需重启；同名技能为**覆盖安装**（会保留本地 `config.json`）
+- 安装/更新会写 `<技能>/.hub.json`（version / repo / branch / 文件 blob SHA）；`update` 只下载 SHA 变化或本地缺失/被改动的文件，保留本地 `config.json`、继承标记与 `.hub.json`；省略 `name` 时更新全部已装技能
 - 「设置 → Skill 仓库」可直接管理本机 skill：列出已安装项、开关启用状态（关闭即对 LLM 隐藏，文件保留）、删除（二次确认），并可从远程仓库拉取列表手动下载
 - 命令行/LLM 侧：`disable` 下线（文件保留）、`enable` 恢复、`remove` 直接删除（卸载）
 - 仓库地址默认 `abc12524/shell-skills@main`，可在「设置 → Skill 仓库」修改
 - 支持 **Gitea** 源：在「设置 → Skill 仓库」填「类型」（`github`/`gitea`，留空按基址自动推断）与「Gitea 基址」（如 `http://192.168.30.181:3000`）；私有仓库可填访问令牌
 - ⚠️ 下载即等价于信任该仓库的代码（会在内置 Python 进程内执行），仅从可信来源安装
+
+### 📦 上下文压缩与工作状态
+- **工具调用轮次**：设置「最大工具调用轮次」为 `0` 表示不限制（仅靠模型停止调用工具结束），不注入轮次上限告警
+- **上下文水位**：以最近一次 API 响应的 `promptTokens + completionTokens` 估算占用；达到软水位（默认 30%）注入 `<context_budget>` 提醒模型调用 `compress_context`，水位再涨 repeat step（默认 10%）才重复提醒
+- **硬水位（默认 50%）**：先确定性保头保尾裁剪超长 tool 结果（跳过 `work_state` / `compress_context` 结果，不写 DB），裁剪后仍超水位则注入 `<context_hard_watermark>` 指令；模型未配合时由本地确定性摘要兜底（最多 1 次）并告警，不会另起独立摘要请求
+- **压缩重建**：`system` + `<history>` 摘要块 + 最近完整消息单元（不拆 assistant `tool_calls` 与 tool 结果；孤儿 tool 丢弃；旧 todo 快照块丢弃后按最新 todo 重新附加）+ 当前 todo 快照；会话固定摘要落库为 `inject_user` 消息，重开 App 后只加载固定摘要后的消息
+- **todo 与可编辑摘要**：`work_state` 维护会话 todo（短编号 `#N`，状态 pending / in_progress / done / cancelled，不硬删除，修改需 `base_version`；todo 变更后自动注入 `<todo version="N">` 快照块，仅列进行中/待处理，带项数与字符预算）与不可变摘要版本（`summary_edit` 支持唯一匹配局部替换或追加，生成新版本）
+- **设置 → 功能与提示词** 新增「上下文压缩」分组可调窗口、软/硬水位、保留消息数与工具结果截断预算
+
+### 💾 大工具输出落盘
+- 所有工具结果统一经过溢出处理：超过字符上限（默认 20000）时完整原文原子写入
+  `<filesDir>/tool_outputs/<UTC yyyy-MM-dd>/cmd_<hash>.txt`，返回给模型的文本截断到预算并附
+  `[完整输出已存: <路径>；用 sed -n '1,200p' <路径> 查看]`；合法 JSON 对象结果在顶层附加 `overflow_path`
+- 自动清理超过保留天数（默认 7 天）的日期目录；设置中可开关并调整上限/天数
+
+### 📄 AGENT.md 知识文件
+- 应用私有目录 `filesDir/AGENT.md` 内容在每会话首轮注入一次（`<agent_md>` 块，合并进同一条 `<system-reminder>`），
+  文件缺失或为空不注入；超过 16000 字符截断并标注；正文中的字面包装标签会被转义
+- **设置 → 功能与提示词** 提供 AGENT.md 编辑区（每会话注入一次，新会话生效）
 
 ### ☁️ 对象存储（S3 兼容）
 - 已下沉为 `objstore` skill，支持任何 S3 兼容服务（AWS S3、MinIO、Ceph、阿里云 OSS 等）

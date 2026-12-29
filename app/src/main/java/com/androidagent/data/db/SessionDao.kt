@@ -39,4 +39,13 @@ interface SessionDao {
 
     @Query("UPDATE sessions SET ovSessionId = :ovSessionId WHERE id = :id")
     suspend fun updateOvSessionId(id: String, ovSessionId: String)
+
+    @Query("UPDATE sessions SET todoVersion = :version WHERE id = :id")
+    suspend fun updateTodoVersion(id: String, version: Int)
+
+    @Query("UPDATE sessions SET summaryVersion = :version WHERE id = :id")
+    suspend fun updateSummaryVersion(id: String, version: Int)
+
+    @Query("UPDATE sessions SET pinnedSummaryVersion = :version, pinnedSummaryMessageId = :messageId WHERE id = :id")
+    suspend fun updatePinnedSummary(id: String, version: Int, messageId: Long)
 }

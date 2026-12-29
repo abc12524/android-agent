@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.androidagent.BuildConfig
 import com.androidagent.data.AppPreferences
+import com.androidagent.data.agent.AgentMd
 import com.androidagent.data.api.DeepSeekClient
 import com.androidagent.data.skills.SkillRepoConfig
 import com.androidagent.data.skills.SkillRepository
@@ -119,6 +120,19 @@ fun SettingsScreen(
     var ovUser by remember { mutableStateOf(AppPreferences.openVikingUser) }
     var maxRounds by remember { mutableStateOf(AppPreferences.maxToolRounds.toString()) }
     var thinkingTimeout by remember { mutableStateOf(AppPreferences.thinkingTimeoutMinutes.toString()) }
+    // 上下文压缩设置
+    var ctxWindow by remember { mutableStateOf(AppPreferences.contextWindowTokens.toString()) }
+    var ctxThreshold by remember { mutableStateOf(AppPreferences.contextCompactThreshold.toString()) }
+    var ctxRepeatStep by remember { mutableStateOf(AppPreferences.contextCompactRepeatStep.toString()) }
+    var ctxHardPercent by remember { mutableStateOf(AppPreferences.contextHardPercent.toString()) }
+    var ctxKeepMessages by remember { mutableStateOf(AppPreferences.contextKeepMessages.toString()) }
+    var ctxKeepToolChars by remember { mutableStateOf(AppPreferences.contextKeepToolChars.toString()) }
+    var ctxKeepToolTail by remember { mutableStateOf(AppPreferences.contextKeepToolTailChars.toString()) }
+    var ctxAutoCompress by remember { mutableStateOf(AppPreferences.contextAutoCompress) }
+    // 大工具输出落盘设置
+    var toolOutputOverflow by remember { mutableStateOf(AppPreferences.toolOutputOverflow) }
+    var toolOutputKeepDays by remember { mutableStateOf(AppPreferences.toolOutputKeepDays.toString()) }
+    var toolOutputMaxChars by remember { mutableStateOf(AppPreferences.toolOutputMaxChars.toString()) }
     var ovFindThreshold by remember { mutableStateOf(AppPreferences.ovFindThreshold.toString()) }
     var ovFindLimit by remember { mutableStateOf(AppPreferences.ovFindLimit.toString()) }
     var ovPeerId by remember { mutableStateOf(AppPreferences.ovPeerId) }
@@ -154,6 +168,9 @@ fun SettingsScreen(
     var loadingAccounts by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    var agentMd by remember(context) {
+        mutableStateOf(AgentMd.readForEdit(AgentMd.fileIn(context.filesDir)))
+    }
 
     var page by rememberSaveable { mutableStateOf("root") }
 
@@ -169,6 +186,18 @@ fun SettingsScreen(
         ovUser = AppPreferences.openVikingUser
         maxRounds = AppPreferences.maxToolRounds.toString()
         thinkingTimeout = AppPreferences.thinkingTimeoutMinutes.toString()
+        ctxWindow = AppPreferences.contextWindowTokens.toString()
+        ctxThreshold = AppPreferences.contextCompactThreshold.toString()
+        ctxRepeatStep = AppPreferences.contextCompactRepeatStep.toString()
+        ctxHardPercent = AppPreferences.contextHardPercent.toString()
+        ctxKeepMessages = AppPreferences.contextKeepMessages.toString()
+        ctxKeepToolChars = AppPreferences.contextKeepToolChars.toString()
+        ctxKeepToolTail = AppPreferences.contextKeepToolTailChars.toString()
+        ctxAutoCompress = AppPreferences.contextAutoCompress
+        toolOutputOverflow = AppPreferences.toolOutputOverflow
+        toolOutputKeepDays = AppPreferences.toolOutputKeepDays.toString()
+        toolOutputMaxChars = AppPreferences.toolOutputMaxChars.toString()
+        agentMd = AgentMd.readForEdit(AgentMd.fileIn(context.filesDir))
         ovFindThreshold = AppPreferences.ovFindThreshold.toString()
         ovFindLimit = AppPreferences.ovFindLimit.toString()
         ovPeerId = AppPreferences.ovPeerId
@@ -216,6 +245,18 @@ fun SettingsScreen(
         AppPreferences.chatShowToolEdit = chatShowToolEdit
         AppPreferences.maxToolRounds = maxRounds.toIntOrNull() ?: 8
         AppPreferences.thinkingTimeoutMinutes = thinkingTimeout.toIntOrNull() ?: 0
+        AppPreferences.contextWindowTokens = ctxWindow.toIntOrNull()?.takeIf { it > 0 } ?: 1_000_000
+        AppPreferences.contextCompactThreshold = (ctxThreshold.toDoubleOrNull() ?: 0.30).coerceIn(0.0, 0.99)
+        AppPreferences.contextCompactRepeatStep = (ctxRepeatStep.toDoubleOrNull() ?: 0.10).coerceIn(0.01, 0.99)
+        AppPreferences.contextHardPercent = (ctxHardPercent.toDoubleOrNull() ?: 0.50).coerceIn(0.0, 1.0)
+        AppPreferences.contextKeepMessages = ctxKeepMessages.toIntOrNull()?.coerceAtLeast(0) ?: 8
+        AppPreferences.contextKeepToolChars = ctxKeepToolChars.toIntOrNull()?.takeIf { it > 0 } ?: 4000
+        AppPreferences.contextKeepToolTailChars = ctxKeepToolTail.toIntOrNull()?.coerceAtLeast(0) ?: 800
+        AppPreferences.contextAutoCompress = ctxAutoCompress
+        AppPreferences.toolOutputOverflow = toolOutputOverflow
+        AppPreferences.toolOutputKeepDays = toolOutputKeepDays.toIntOrNull()?.coerceAtLeast(0) ?: 7
+        AppPreferences.toolOutputMaxChars = toolOutputMaxChars.toIntOrNull()?.takeIf { it > 0 } ?: 20_000
+        AgentMd.writeFromEdit(AgentMd.fileIn(context.filesDir), agentMd)
         AppPreferences.userTips = userTips
         AppPreferences.s3EndpointUrl = s3Endpoint
         AppPreferences.s3AccessKey = s3AccessKey
@@ -416,6 +457,10 @@ fun SettingsScreen(
                         "features" -> FeaturesPage(
                             skipSsl, maxRounds, thinkingTimeout, backgroundEnabled, userTips, showInjected,
                             chatUiStream, chatShowReasoning, chatShowToolCalls, chatShowToolEdit,
+                            ctxWindow, ctxThreshold, ctxRepeatStep, ctxHardPercent,
+                            ctxKeepMessages, ctxKeepToolChars, ctxKeepToolTail, ctxAutoCompress,
+                            toolOutputOverflow, toolOutputKeepDays, toolOutputMaxChars,
+                            agentMd,
                             onSkipSsl = { skipSsl = it },
                             onMaxRounds = { maxRounds = it },
                             onThinkingTimeout = { thinkingTimeout = it },
@@ -426,6 +471,18 @@ fun SettingsScreen(
                             onShowReasoning = { chatShowReasoning = it },
                             onShowToolCalls = { chatShowToolCalls = it },
                             onShowToolEdit = { chatShowToolEdit = it },
+                            onCtxWindow = { ctxWindow = it },
+                            onCtxThreshold = { ctxThreshold = it },
+                            onCtxRepeatStep = { ctxRepeatStep = it },
+                            onCtxHardPercent = { ctxHardPercent = it },
+                            onCtxKeepMessages = { ctxKeepMessages = it },
+                            onCtxKeepToolChars = { ctxKeepToolChars = it },
+                            onCtxKeepToolTail = { ctxKeepToolTail = it },
+                            onCtxAutoCompress = { ctxAutoCompress = it },
+                            onToolOutputOverflow = { toolOutputOverflow = it },
+                            onToolOutputKeepDays = { toolOutputKeepDays = it },
+                            onToolOutputMaxChars = { toolOutputMaxChars = it },
+                            onAgentMd = { agentMd = it },
                         )
                         "import" -> ImportPage(
                             configUrl, importing, importMsg, remoteJson,
@@ -1140,11 +1197,22 @@ private fun FeaturesPage(
     skipSsl: Boolean, maxRounds: String, thinkingTimeout: String, backgroundEnabled: Boolean,
     userTips: String, showInjected: Boolean,
     chatUiStream: Boolean, showReasoning: Boolean, showToolCalls: Boolean, showToolEdit: Boolean,
+    ctxWindow: String, ctxThreshold: String, ctxRepeatStep: String, ctxHardPercent: String,
+    ctxKeepMessages: String, ctxKeepToolChars: String, ctxKeepToolTail: String, ctxAutoCompress: Boolean,
+    toolOutputOverflow: Boolean, toolOutputKeepDays: String, toolOutputMaxChars: String,
+    agentMd: String,
     onSkipSsl: (Boolean) -> Unit, onMaxRounds: (String) -> Unit, onThinkingTimeout: (String) -> Unit,
     onBackgroundEnabled: (Boolean) -> Unit, onUserTips: (String) -> Unit,
     onShowInjected: (Boolean) -> Unit,
     onChatUiStream: (Boolean) -> Unit, onShowReasoning: (Boolean) -> Unit,
     onShowToolCalls: (Boolean) -> Unit, onShowToolEdit: (Boolean) -> Unit,
+    onCtxWindow: (String) -> Unit, onCtxThreshold: (String) -> Unit,
+    onCtxRepeatStep: (String) -> Unit, onCtxHardPercent: (String) -> Unit,
+    onCtxKeepMessages: (String) -> Unit, onCtxKeepToolChars: (String) -> Unit,
+    onCtxKeepToolTail: (String) -> Unit, onCtxAutoCompress: (Boolean) -> Unit,
+    onToolOutputOverflow: (Boolean) -> Unit, onToolOutputKeepDays: (String) -> Unit,
+    onToolOutputMaxChars: (String) -> Unit,
+    onAgentMd: (String) -> Unit,
 ) {
     Spacer(Modifier.height(6.dp))
     SettingsGroup("聊天界面", subtitle = "控制会话里展示哪些过程信息") {
@@ -1164,7 +1232,7 @@ private fun FeaturesPage(
     SettingsGroup("功能") {
         FormField("最大工具调用轮次", maxRounds,
             onValueChange = { onMaxRounds(it.filter { c -> c.isDigit() }) },
-            supporting = "单次回复最多循环调用工具的次数")
+            supporting = "单次回复最多循环调用工具的次数，0 表示不限制")
         SettingsDivider()
         FormField("思考熔断（分钟，0=关闭）", thinkingTimeout,
             onValueChange = { onThinkingTimeout(it.filter { c -> c.isDigit() }) },
@@ -1181,9 +1249,61 @@ private fun FeaturesPage(
             supporting = "仅内网自签名服务需要，公网友情提示关闭")
     }
 
+    SettingsGroup("上下文压缩", subtitle = "按模型上下文窗口水位提醒/压缩（0 水位比例表示关闭对应提醒）") {
+        FormSwitchRow("自动上下文压缩（硬水位）", ctxAutoCompress, onCtxAutoCompress,
+            icon = Icons.Outlined.Tune)
+        SettingsDivider()
+        FormField("上下文窗口（tokens）", ctxWindow,
+            onValueChange = { onCtxWindow(it.filter { c -> c.isDigit() }) },
+            supporting = "默认 1000000；用于计算上下文占用比例")
+        SettingsDivider()
+        FormField("软提醒水位（0-1）", ctxThreshold,
+            onValueChange = { onCtxThreshold(it.filter { c -> c.isDigit() || c == '.' }) },
+            supporting = "达到该比例提示模型调用 compress_context，默认 0.30")
+        SettingsDivider()
+        FormField("重复提醒步长（0-1）", ctxRepeatStep,
+            onValueChange = { onCtxRepeatStep(it.filter { c -> c.isDigit() || c == '.' }) },
+            supporting = "水位再上涨该比例才重复提醒，默认 0.10")
+        SettingsDivider()
+        FormField("硬水位比例（0-1）", ctxHardPercent,
+            onValueChange = { onCtxHardPercent(it.filter { c -> c.isDigit() || c == '.' }) },
+            supporting = "先裁剪超长工具结果，再注入压缩指令，默认 0.50")
+        SettingsDivider()
+        FormField("压缩保留消息数", ctxKeepMessages,
+            onValueChange = { onCtxKeepMessages(it.filter { c -> c.isDigit() }) },
+            supporting = "压缩后保留最近完整消息单元数，默认 8")
+        SettingsDivider()
+        FormField("工具结果保留字符", ctxKeepToolChars,
+            onValueChange = { onCtxKeepToolChars(it.filter { c -> c.isDigit() }) },
+            supporting = "硬水位裁剪/压缩时单条工具结果上限，默认 4000")
+        SettingsDivider()
+        FormField("工具结果尾部保留字符", ctxKeepToolTail,
+            onValueChange = { onCtxKeepToolTail(it.filter { c -> c.isDigit() }) },
+            supporting = "保留报错/结论尾部，默认 800")
+    }
+
+    SettingsGroup("工具输出落盘") {
+        FormSwitchRow("大工具输出自动落盘", toolOutputOverflow, onToolOutputOverflow,
+            icon = Icons.Outlined.Save,
+            supporting = "超过字符上限时完整原文写入 filesDir/tool_outputs，返回截断结果 + 文件路径")
+        SettingsDivider()
+        FormField("输出字符上限", toolOutputMaxChars,
+            onValueChange = { onToolOutputMaxChars(it.filter { c -> c.isDigit() }) },
+            supporting = "默认 20000；超过即落盘并截断")
+        SettingsDivider()
+        FormField("落盘保留天数", toolOutputKeepDays,
+            onValueChange = { onToolOutputKeepDays(it.filter { c -> c.isDigit() }) },
+            supporting = "自动清理超过天数的日期目录，默认 7 天")
+    }
+
     SettingsGroup("用户提示") {
         FormField("自定义提示", userTips, onUserTips, singleLine = false)
         FormHint("每个会话注入一次，新会话生效")
+    }
+
+    SettingsGroup("AGENT.md", subtitle = "会话知识文件（filesDir/AGENT.md）") {
+        FormField("AGENT.md 内容", agentMd, onAgentMd, singleLine = false)
+        FormHint("每会话注入一次，新会话生效；超过 16000 字符会截断")
     }
 
     Spacer(Modifier.height(24.dp))

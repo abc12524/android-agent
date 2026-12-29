@@ -38,6 +38,10 @@ data class ChatUiState(
     val costOut: Double = 0.0,
     val modelFamily: String = "flash",
     val lastUsage: DeepSeekClient.Usage? = null,
+    /** 上下文用量：最近一次 API 响应的 prompt+completion tokens */
+    val contextUsed: Int = 0,
+    /** 上下文窗口上限（contextWindowTokens） */
+    val contextLimit: Int = 0,
     val allSessions: List<ChatSession> = emptyList(),
     val balance: String = "",
     val showInjected: Boolean = false,
@@ -202,7 +206,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             promptCacheHitTokens = it.promptCacheHitTokens,
                             promptCacheMissTokens = it.promptCacheMissTokens
                         )
-                    }
+                    },
+                    contextUsed = messages.lastOrNull {
+                        it.role == "assistant" && (it.promptTokens > 0 || it.completionTokens > 0)
+                    }?.let { it.promptTokens + it.completionTokens } ?: 0,
+                    contextLimit = AppPreferences.contextWindowTokens
                 )
                 // 会话尚未记录余额时，异步获取一次并写入该会话
                 if ((session?.balance).isNullOrBlank() && !uiState.isLoading) {
@@ -230,7 +238,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             error = null,
                             streamingContent = "",
                             streamingReasoning = "",
-                            lastUsage = chatResult.usage
+                            lastUsage = chatResult.usage,
+                            contextUsed = if (chatResult.contextUsed > 0) {
+                                chatResult.contextUsed
+                            } else {
+                                chatResult.usage?.let { it.promptTokens + it.completionTokens }
+                                    ?: uiState.contextUsed
+                            },
+                            contextLimit = if (chatResult.contextLimit > 0) {
+                                chatResult.contextLimit
+                            } else {
+                                AppPreferences.contextWindowTokens
+                            }
                         )
                         refreshBalance()
                     },

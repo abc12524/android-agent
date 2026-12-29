@@ -137,10 +137,64 @@ object AppPreferences {
             _showToolEdit.value = value
         }
 
-    // 对话设置
+    // 对话设置（0 = 不限制工具调用轮次）
     var maxToolRounds: Int
         get() = prefs.getInt("max_tool_rounds", 8)
         set(value) = prefs.edit().putInt("max_tool_rounds", value).apply()
+
+    // ===== 上下文压缩（参考 shell-tool CONTEXT_* 默认值）=====
+    /** 模型上下文窗口（不是累计 token，也不是输出上限） */
+    var contextWindowTokens: Int
+        get() = prefs.getInt("context_window_tokens", 1_000_000).let { if (it <= 0) 1_000_000 else it }
+        set(value) = prefs.edit().putInt("context_window_tokens", value).apply()
+
+    /** 软提醒水位：达到该比例注入压缩提醒；0 = 关闭 */
+    var contextCompactThreshold: Double
+        get() = prefs.getFloat("context_compact_threshold", 0.30f).toDouble()
+        set(value) = prefs.edit().putFloat("context_compact_threshold", value.toFloat()).apply()
+
+    /** 模型未压缩时，水位再涨这么多才重复提醒一次 */
+    var contextCompactRepeatStep: Double
+        get() = prefs.getFloat("context_compact_repeat_step", 0.10f).toDouble()
+        set(value) = prefs.edit().putFloat("context_compact_repeat_step", value.toFloat()).apply()
+
+    /** 硬水位比例：达到后先裁剪超长工具结果，再注入压缩指令/本地兜底 */
+    var contextHardPercent: Double
+        get() = prefs.getFloat("context_hard_percent", 0.50f).toDouble()
+        set(value) = prefs.edit().putFloat("context_hard_percent", value.toFloat()).apply()
+
+    /** 压缩后在内存中保留的最近消息单元数 */
+    var contextKeepMessages: Int
+        get() = prefs.getInt("context_keep_messages", 8)
+        set(value) = prefs.edit().putInt("context_keep_messages", value).apply()
+
+    /** 保留/裁剪工具结果单条字符上限 */
+    var contextKeepToolChars: Int
+        get() = prefs.getInt("context_keep_tool_chars", 4000)
+        set(value) = prefs.edit().putInt("context_keep_tool_chars", value).apply()
+
+    /** 截断工具结果时保留尾部的字符数 */
+    var contextKeepToolTailChars: Int
+        get() = prefs.getInt("context_keep_tool_tail_chars", 800)
+        set(value) = prefs.edit().putInt("context_keep_tool_tail_chars", value).apply()
+
+    /** 自动上下文压缩（硬水位）开关 */
+    var contextAutoCompress: Boolean
+        get() = prefs.getBoolean("context_auto_compress", true)
+        set(value) = prefs.edit().putBoolean("context_auto_compress", value).apply()
+
+    // ===== 大工具输出落盘 =====
+    var toolOutputOverflow: Boolean
+        get() = prefs.getBoolean("tool_output_overflow", true)
+        set(value) = prefs.edit().putBoolean("tool_output_overflow", value).apply()
+
+    var toolOutputKeepDays: Int
+        get() = prefs.getInt("tool_output_keep_days", 7)
+        set(value) = prefs.edit().putInt("tool_output_keep_days", value).apply()
+
+    var toolOutputMaxChars: Int
+        get() = prefs.getInt("tool_output_max_chars", 20_000)
+        set(value) = prefs.edit().putInt("tool_output_max_chars", value).apply()
 
     var sessionTimeoutMinutes: Int
         get() = prefs.getInt("session_timeout_minutes", 15)
@@ -286,6 +340,17 @@ object AppPreferences {
         bool("chat_show_tool_calls")?.let { chatShowToolCalls = it; count++ }
         bool("chat_show_tool_edit")?.let { chatShowToolEdit = it; count++ }
         int("max_tool_rounds")?.let { maxToolRounds = it; count++ }
+        int("context_window_tokens")?.let { contextWindowTokens = it; count++ }
+        float("context_compact_threshold")?.let { contextCompactThreshold = it.toDouble(); count++ }
+        float("context_compact_repeat_step")?.let { contextCompactRepeatStep = it.toDouble(); count++ }
+        float("context_hard_percent")?.let { contextHardPercent = it.toDouble(); count++ }
+        int("context_keep_messages")?.let { contextKeepMessages = it; count++ }
+        int("context_keep_tool_chars")?.let { contextKeepToolChars = it; count++ }
+        int("context_keep_tool_tail_chars")?.let { contextKeepToolTailChars = it; count++ }
+        bool("context_auto_compress")?.let { contextAutoCompress = it; count++ }
+        bool("tool_output_overflow")?.let { toolOutputOverflow = it; count++ }
+        int("tool_output_keep_days")?.let { toolOutputKeepDays = it; count++ }
+        int("tool_output_max_chars")?.let { toolOutputMaxChars = it; count++ }
         int("session_timeout_minutes")?.let { sessionTimeoutMinutes = it; count++ }
         int("thinking_timeout_minutes")?.let { thinkingTimeoutMinutes = it; count++ }
         bool("background_service_enabled")?.let { backgroundServiceEnabled = it; count++ }

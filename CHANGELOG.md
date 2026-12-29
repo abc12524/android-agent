@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- 工具集扩展为 6 个大工具：新增 `work_state`（`todo_list` / `todo_add` / `todo_update` /
+  `summary_get` / `summary_edit`，todo 短编号 `#N`、乐观锁 `base_version`、不可变摘要版本）与
+  `compress_context`（交接摘要保存并请求压缩当前上下文）；`skill_hub` 新增 `update` 子工具
+- 最大工具调用轮次支持 `0` = 不限制（不注入轮次上限告警；思考熔断仍只触发一次）
+- 上下文压缩：以最近一次 API 响应 `promptTokens + completionTokens` 估算水位，软提醒
+  `<context_budget>`（阈值/重复步长可配）、硬水位先裁剪超长工具结果再注入
+  `<context_hard_watermark>`，模型未配合时本地确定性摘要兜底一次；压缩重建保留
+  `system` + `<history>` 摘要 + 最近完整消息单元，不拆 `tool_calls` 与 tool 结果，
+  固定摘要落库并支持重开恢复；todo 变更后自动落库 `<todo version="N">` 快照块
+- 大工具输出落盘：超限完整原文写入 `filesDir/tool_outputs/<UTC日期>/cmd_<hash>.txt`，
+  返回截断结果 + sed 提示，JSON 结果附 `overflow_path`，自动清理超期日期目录
+- AGENT.md 每会话注入一次（`<agent_md>` 块，标签转义/截断），设置页新增编辑区
+- skill_hub 安装写 `.hub.json`（version / repo / branch / 文件 blob SHA），`update` 仅下载
+  SHA 变化或本地改动的文件并保留本地 `config.json`、继承标记
+- 设置页新增「上下文压缩」「工具输出落盘」「AGENT.md」配置分组；聊天界面状态暴露
+  `contextUsed` / `contextLimit`
+- Room v8：新增 `todo_items`、`summary_versions` 表，`sessions` 新增
+  `todoVersion` / `pinnedSummaryVersion` / `pinnedSummaryMessageId` / `summaryVersion`
+
 - CI 拆分为两套互不干扰的工作流：GitHub（`.github/workflows/android-build.yml`，官方源，
   `1.1.<GitHub run_number>`，发布 GitHub Release，仍是客户端更新通道）与
   Gitea（`.gitea/workflows/build.yml`，腾讯 Gradle 发行包 + 阿里云 Maven 镜像，

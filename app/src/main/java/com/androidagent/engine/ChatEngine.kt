@@ -1,7 +1,9 @@
 package com.androidagent.engine
 
 import android.content.Context
+import android.util.Log
 import com.androidagent.data.AppPreferences
+import com.androidagent.data.agent.AgentMd
 import com.androidagent.data.api.DeepSeekClient
 import com.androidagent.data.api.DeepSeekClient.StreamEvent
 import com.androidagent.data.db.AppDatabase
@@ -9,6 +11,7 @@ import com.androidagent.data.model.ChatSession
 import com.androidagent.data.model.Message
 import com.androidagent.data.memory.Recall
 import com.androidagent.data.memory.RecallEngine
+import com.androidagent.data.todo.TodoBlock
 import com.androidagent.data.tools.ToolRegistry
 import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +28,7 @@ class ChatEngine(private val context: Context) {
         /** 固定的系统提示词（不再提供设置项，每次请求统一置顶） */
         const val SYSTEM_PROMPT =
             "你是运行在android-agent应用上的AI助手，可读写应用空间为:/data/user/0/com.androidagent/files/，使用中文回答用户问题。"
+        private const val TAG = "ChatEngine"
     }
 
     private val gson = Gson()
@@ -38,8 +42,19 @@ class ChatEngine(private val context: Context) {
         val toolCalls: List<DeepSeekClient.ToolCall>?,
         val reasoningContent: String?,
         val usage: DeepSeekClient.Usage?,
-        val allMessages: List<Message>
+        val allMessages: List<Message>,
+        /** 最近一次 API 响应的 prompt+completion token 用量 */
+        val contextUsed: Int = 0,
+        /** 上下文窗口上限（contextWindowTokens） */
+        val contextLimit: Int = 0
     )
+
+    /** 单轮对话内的上下文压缩状态（软提醒水位 / 硬水位是否已提醒 / 本地兜底次数）。 */
+    private class CompressionState {
+        var lastRemindedPct: Double? = null
+        var hardReminded: Boolean = false
+        var localCompressCount: Int = 0
+    }
 
     /**
      * 发送用户消息并获取 AI 回复
@@ -69,10 +84,10 @@ class ChatEngine(private val context: Context) {
             val history = db.messageDao().getMessagesBySessionSync(sessionId)
             seedRecallHistory(sessionId, history)
             val turnNo = history.count { it.role == "user" && !Recall.isInjectedContent(it.content) } + 1
-            // 系统提示词固定：忽略历史中旧的 system 消息，每次请求前统一置顶
-            val messages = history.filter { it.role != "system" }
-                .map { it.toApiMessage() }.toMutableList()
-            messages.add(0, DeepSeekClient.ChatMessage(role = "system", content = SYSTEM_PROMPT))
+            // 系统提示词固定：忽略历史中旧的 system 消息，每次请求前统一置顶；
+            // 若会话已固定摘要，只加载 pinnedSummaryMessageId 之后的消息并在前面放固定摘要。
+            val session = db.sessionDao().getSession(sessionId)
+            val messages = buildApiHistory(sessionId, session, history)
 
             // 2. 追加用户消息，含图片时自动上传 Files API（vision 模型）
             val (userApiMsg, imageFileId) = buildUserMessage(userMessage, imageFilePath)
@@ -82,13 +97,30 @@ class ChatEngine(private val context: Context) {
             insertedIds.add(db.messageDao().insert(userMsgEntity))
             allNewMessages.add(userMsgEntity)
 
-            // 3. 注入轮次 / skill 名单 / 自动召回 / user_tips（合并为一条 inject_user 消息）
+            // 3. 注入轮次 / skill 名单 / AGENT.md / 自动召回 / user_tips（合并为一条 inject_user 消息）
             prepareTurn(
                 sessionId, turnNo, userMessage, messages, insertedIds, allNewMessages,
                 skipRecall = imageFilePath != null
             )
 
-            // 5. 多轮工具调用循环
+            // 上下文压缩状态：软提醒水位 / 硬水位是否已提醒 / 本地兜底次数
+            val compression = CompressionState()
+            compression.lastRemindedPct = ContextCompression.lastHintPercent(messages)
+            val usageHistory = if (session != null && session.pinnedSummaryVersion > 0 &&
+                session.pinnedSummaryMessageId > 0
+            ) {
+                history.filter { it.id > session.pinnedSummaryMessageId }
+            } else {
+                history
+            }
+            var currentUsage = initialUsageFromHistory(usageHistory)
+            // 轮开始：附加最新 todo 快照，并按最近一次 API usage 检查软/硬水位
+            handleToolBoundary(
+                sessionId, messages, emptyList(), currentUsage,
+                insertedIds, allNewMessages, compression
+            )
+
+            // 5. 多轮工具调用循环（maxToolRounds=0 表示不限制）
             var finalContent = ""
             var finalReasoning: String? = null
             var finalUsage: DeepSeekClient.Usage? = null
@@ -96,8 +128,9 @@ class ChatEngine(private val context: Context) {
             // 思考熔断：单轮思考耗时超过阈值后注入提示（不入库、不掐断连接），让模型直接作答
             val thinkingTimeoutMs = AppPreferences.thinkingTimeoutMinutes * 60_000L
             var thinkingBreakerFired = false
+            var round = 0
 
-            for (round in 0..maxRounds + 1) {
+            while (ToolRoundPolicy.canRunRound(maxRounds, round)) {
                 maybeStepRecall(sessionId, messages, insertedIds, allNewMessages)
                 val roundStartMs = System.currentTimeMillis()
                 val result = deepSeek.chat(
@@ -125,6 +158,7 @@ class ChatEngine(private val context: Context) {
                 // 记录 Token 消耗
                 if (usage != null) {
                     finalUsage = usage
+                    currentUsage = usage
                     db.sessionDao().addTokens(sessionId, usage.promptTokens, usage.completionTokens)
                     db.sessionDao().addCacheTokens(sessionId, usage.promptCacheHitTokens, usage.promptCacheMissTokens)
                 }
@@ -151,17 +185,18 @@ class ChatEngine(private val context: Context) {
 
                 messages.add(assistantMsg)
 
-                // 本轮是否触发思考熔断（仅触发一次）
+                // 本轮是否触发思考熔断（仅触发一次，不因无限轮次重复触发）
                 val overthinking = thinkingTimeoutMs > 0 && !thinkingBreakerFired &&
                     roundElapsedMs >= thinkingTimeoutMs
 
                 val toolCalls = assistantMsg.toolCalls
                 if (toolCalls.isNullOrEmpty() || finishReason == "stop") {
                     captureRound(sessionId, listOf(assistantMsg))
-                    if (overthinking && round < maxRounds + 1) {
+                    if (overthinking && ToolRoundPolicy.canRetryAfterThinking(maxRounds, round)) {
                         // 思考超时：注入提示（不入库）后再来一轮，让模型直接作答
                         thinkingBreakerFired = true
                         messages.add(DeepSeekClient.ChatMessage(role = "user", content = "请不要过度思考"))
+                        round++
                         continue
                     }
                     finalContent = assistantMsg.content as? String ?: ""
@@ -200,13 +235,18 @@ class ChatEngine(private val context: Context) {
                 }
                 captureRound(sessionId, roundMessages)
 
-                // 工具轮耗尽：注入 user_warning（入库并重放，下一轮必须收尾）
-                if (round == maxRounds) {
+                // 工具结果之后：处理 compress_context / todo 快照 / 硬水位 / 软提醒
+                val compressed = handleToolBoundary(
+                    sessionId, messages, roundMessages.filter { it.role == "tool" },
+                    currentUsage, insertedIds, allNewMessages, compression
+                )
+                if (compressed) currentUsage = null
+
+                // 工具轮耗尽：注入 user_warning（入库并重放，下一轮必须收尾；0=不限制永不告警）
+                if (ToolRoundPolicy.shouldWarnRoundLimit(maxRounds, round)) {
                     persistInjected(
                         sessionId,
-                        Recall.buildUserWarning(
-                            "本轮已达到工具调用次数上限，请不要再调用工具，直接根据已有结果报告当前进度、总结完成情况，然后停止调用。"
-                        ),
+                        Recall.buildUserWarning(ToolRoundPolicy.TOOL_LIMIT_WARNING),
                         messages, insertedIds, allNewMessages
                     )
                 }
@@ -216,6 +256,7 @@ class ChatEngine(private val context: Context) {
                     thinkingBreakerFired = true
                     messages.add(DeepSeekClient.ChatMessage(role = "user", content = "请不要过度思考"))
                 }
+                round++
             }
 
             // 本轮结束：提交 OV session（触发记忆提取）
@@ -230,7 +271,9 @@ class ChatEngine(private val context: Context) {
                 toolCalls = null,
                 reasoningContent = finalReasoning,
                 usage = finalUsage,
-                allMessages = allNewMessages
+                allMessages = allNewMessages,
+                contextUsed = finalUsage?.let { it.promptTokens + it.completionTokens } ?: 0,
+                contextLimit = AppPreferences.contextWindowTokens
             ))
 
         } catch (e: Exception) {
@@ -265,10 +308,10 @@ class ChatEngine(private val context: Context) {
             val history = db.messageDao().getMessagesBySessionSync(sessionId)
             seedRecallHistory(sessionId, history)
             val turnNo = history.count { it.role == "user" && !Recall.isInjectedContent(it.content) } + 1
-            // 系统提示词固定：忽略历史中旧的 system 消息，每次请求前统一置顶
-            val messages = history.filter { it.role != "system" }
-                .map { it.toApiMessage() }.toMutableList()
-            messages.add(0, DeepSeekClient.ChatMessage(role = "system", content = SYSTEM_PROMPT))
+            // 系统提示词固定：忽略历史中旧的 system 消息，每次请求前统一置顶；
+            // 若会话已固定摘要，只加载 pinnedSummaryMessageId 之后的消息并在前面放固定摘要。
+            val session = db.sessionDao().getSession(sessionId)
+            val messages = buildApiHistory(sessionId, session, history)
 
             // 2. 追加用户消息，含图片时自动上传 Files API（vision 模型）
             val (userApiMsg, imageFileId) = buildUserMessage(userMessage, imageFilePath)
@@ -278,13 +321,29 @@ class ChatEngine(private val context: Context) {
             insertedIds.add(db.messageDao().insert(userMsgEntity))
             allNewMessages.add(userMsgEntity)
 
-            // 3. 注入轮次 / skill 名单 / 自动召回 / user_tips（合并为一条 inject_user 消息）
+            // 3. 注入轮次 / skill 名单 / AGENT.md / 自动召回 / user_tips（合并为一条 inject_user 消息）
             prepareTurn(
                 sessionId, turnNo, userMessage, messages, insertedIds, allNewMessages,
                 skipRecall = imageFilePath != null
             )
 
-            // 4. 多轮工具调用循环（流式版）
+            // 上下文压缩状态：软提醒水位 / 硬水位是否已提醒 / 本地兜底次数
+            val compression = CompressionState()
+            compression.lastRemindedPct = ContextCompression.lastHintPercent(messages)
+            val usageHistory = if (session != null && session.pinnedSummaryVersion > 0 &&
+                session.pinnedSummaryMessageId > 0
+            ) {
+                history.filter { it.id > session.pinnedSummaryMessageId }
+            } else {
+                history
+            }
+            var currentUsage = initialUsageFromHistory(usageHistory)
+            handleToolBoundary(
+                sessionId, messages, emptyList(), currentUsage,
+                insertedIds, allNewMessages, compression
+            )
+
+            // 4. 多轮工具调用循环（流式版；maxToolRounds=0 表示不限制）
             var finalContent = ""
             var finalReasoning: String? = null
             var finalUsage: DeepSeekClient.Usage? = null
@@ -292,8 +351,9 @@ class ChatEngine(private val context: Context) {
             // 思考熔断：单轮思考耗时超过阈值后注入提示（不入库、不掐断连接），让模型直接作答
             val thinkingTimeoutMs = AppPreferences.thinkingTimeoutMinutes * 60_000L
             var thinkingBreakerFired = false
+            var round = 0
 
-            for (round in 0..maxRounds + 1) {
+            while (ToolRoundPolicy.canRunRound(maxRounds, round)) {
                 maybeStepRecall(sessionId, messages, insertedIds, allNewMessages)
                 val roundStartMs = System.currentTimeMillis()
                 val contentBuilder = StringBuilder()
@@ -342,6 +402,7 @@ class ChatEngine(private val context: Context) {
                 // 记录 Token 消耗
                 if (usage != null) {
                     finalUsage = usage
+                    currentUsage = usage
                     db.sessionDao().addTokens(sessionId, usage.promptTokens, usage.completionTokens)
                     db.sessionDao().addCacheTokens(sessionId, usage.promptCacheHitTokens, usage.promptCacheMissTokens)
                 }
@@ -373,17 +434,18 @@ class ChatEngine(private val context: Context) {
                 )
                 messages.add(assistantApiMsg)
 
-                // 本轮是否触发思考熔断（仅触发一次）
+                // 本轮是否触发思考熔断（仅触发一次，不因无限轮次重复触发）
                 val overthinking = thinkingTimeoutMs > 0 && !thinkingBreakerFired &&
                     roundElapsedMs >= thinkingTimeoutMs
 
                 // 检查是否结束
                 if (toolCalls.isNullOrEmpty() || de.finishReason == "stop") {
                     captureRound(sessionId, listOf(assistantApiMsg))
-                    if (overthinking && round < maxRounds + 1) {
+                    if (overthinking && ToolRoundPolicy.canRetryAfterThinking(maxRounds, round)) {
                         // 思考超时：注入提示（不入库）后再来一轮，让模型直接作答
                         thinkingBreakerFired = true
                         messages.add(DeepSeekClient.ChatMessage(role = "user", content = "请不要过度思考"))
+                        round++
                         continue
                     }
                     finalContent = fullContent
@@ -420,13 +482,18 @@ class ChatEngine(private val context: Context) {
                 }
                 captureRound(sessionId, roundMessages)
 
-                // 工具轮耗尽：注入 user_warning（入库并重放，下一轮必须收尾）
-                if (round == maxRounds) {
+                // 工具结果之后：处理 compress_context / todo 快照 / 硬水位 / 软提醒
+                val compressed = handleToolBoundary(
+                    sessionId, messages, roundMessages.filter { it.role == "tool" },
+                    currentUsage, insertedIds, allNewMessages, compression
+                )
+                if (compressed) currentUsage = null
+
+                // 工具轮耗尽：注入 user_warning（入库并重放，下一轮必须收尾；0=不限制永不告警）
+                if (ToolRoundPolicy.shouldWarnRoundLimit(maxRounds, round)) {
                     persistInjected(
                         sessionId,
-                        Recall.buildUserWarning(
-                            "本轮已达到工具调用次数上限，请不要再调用工具，直接根据已有结果报告当前进度、总结完成情况，然后停止调用。"
-                        ),
+                        Recall.buildUserWarning(ToolRoundPolicy.TOOL_LIMIT_WARNING),
                         messages, insertedIds, allNewMessages
                     )
                 }
@@ -436,6 +503,7 @@ class ChatEngine(private val context: Context) {
                     thinkingBreakerFired = true
                     messages.add(DeepSeekClient.ChatMessage(role = "user", content = "请不要过度思考"))
                 }
+                round++
             }
 
             // 本轮结束：提交 OV session（触发记忆提取）
@@ -450,13 +518,262 @@ class ChatEngine(private val context: Context) {
                 toolCalls = null,
                 reasoningContent = finalReasoning,
                 usage = finalUsage,
-                allMessages = allNewMessages
+                allMessages = allNewMessages,
+                contextUsed = finalUsage?.let { it.promptTokens + it.completionTokens } ?: 0,
+                contextLimit = AppPreferences.contextWindowTokens
             ))
 
         } catch (e: Exception) {
             rollbackMessages(db, insertedIds)
             Result.failure(Exception("对话失败: ${e.message}"))
         }
+    }
+
+    // ==================== 历史加载 / 上下文压缩 / todo 快照 ====================
+
+    /** 从历史中取最近一次 assistant 响应的 usage 作为当前上下文水位基线。 */
+    private fun initialUsageFromHistory(history: List<Message>): DeepSeekClient.Usage? {
+        val last = history.lastOrNull {
+            it.role == "assistant" && (it.promptTokens > 0 || it.completionTokens > 0)
+        } ?: return null
+        return DeepSeekClient.Usage(
+            promptTokens = last.promptTokens,
+            completionTokens = last.completionTokens,
+            totalTokens = last.promptTokens + last.completionTokens,
+            promptCacheHitTokens = last.promptCacheHitTokens,
+            promptCacheMissTokens = last.promptCacheMissTokens
+        )
+    }
+
+    /**
+     * 构建发送给 API 的历史消息（system 置顶）。
+     * 若会话有固定摘要：只加载 pinnedSummaryMessageId 之后的消息，并在最前放 <history> 摘要块。
+     */
+    private suspend fun buildApiHistory(
+        sessionId: String,
+        session: ChatSession?,
+        history: List<Message>
+    ): MutableList<DeepSeekClient.ChatMessage> {
+        val out = ArrayList<DeepSeekClient.ChatMessage>()
+        out.add(DeepSeekClient.ChatMessage(role = "system", content = SYSTEM_PROMPT))
+        val pinnedVersion = session?.pinnedSummaryVersion ?: 0
+        val pinnedMsgId = session?.pinnedSummaryMessageId ?: 0L
+        if (pinnedVersion > 0) {
+            val row = db.summaryDao().getByVersion(sessionId, pinnedVersion)
+            val block = row?.content?.takeIf { it.isNotBlank() }
+                ?.let { ContextCompression.buildHistoryMessage(it) }
+                ?: (if (pinnedMsgId > 0) db.messageDao().getById(pinnedMsgId)?.content else null)
+                ?: ContextCompression.buildHistoryMessage("")
+            out.add(DeepSeekClient.ChatMessage(role = "user", content = block))
+            val after = if (pinnedMsgId > 0) {
+                db.messageDao().getMessagesAfterId(sessionId, pinnedMsgId)
+            } else {
+                history
+            }
+            val mapped = after.filter { it.role != "system" }.map { it.toApiMessage() }
+            out.addAll(sanitizeOrphanToolMessages(mapped))
+        } else {
+            for (m in history) {
+                if (m.role == "system") continue
+                out.add(m.toApiMessage())
+            }
+        }
+        return out
+    }
+
+    /** 丢弃没有对应 assistant tool_calls 的孤儿 tool 消息（固定摘要切分历史时可能出现）。 */
+    private fun sanitizeOrphanToolMessages(
+        messages: List<DeepSeekClient.ChatMessage>
+    ): List<DeepSeekClient.ChatMessage> {
+        val out = ArrayList<DeepSeekClient.ChatMessage>()
+        var pending: Set<String> = emptySet()
+        for (m in messages) {
+            when (m.role) {
+                "assistant" -> {
+                    pending = m.toolCalls?.mapNotNull { it.id.takeIf { id -> id.isNotBlank() } }
+                        ?.toSet() ?: emptySet()
+                    out.add(m)
+                }
+                "tool" -> {
+                    val id = m.toolCallId
+                    if (id != null && id in pending) out.add(m)
+                }
+                else -> {
+                    pending = emptySet()
+                    out.add(m)
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * 工具边界统一处理（两条对话路径共用）：
+     *  1) 模型调用 compress_context 成功 → 立即用摘要重建内存 messages，重置提醒/兜底状态；
+     *  2) 否则附加最新 todo 快照块（落库+追加）；
+     *  3) 硬水位：先裁剪超长工具结果（不写 DB）；仍超水位则注入 <context_hard_watermark> 指令；
+     *     已提醒仍未配合时由本地确定性摘要兜底（最多 1 次）并告警；
+     *  4) 软水位：达到阈值且比上次提醒再涨 repeatStep 时注入 <context_budget> 提醒。
+     * 返回是否发生了压缩（调用方需重置当前 usage 基线）。
+     */
+    private suspend fun handleToolBoundary(
+        sessionId: String,
+        messages: MutableList<DeepSeekClient.ChatMessage>,
+        toolResults: List<DeepSeekClient.ChatMessage>,
+        usage: DeepSeekClient.Usage?,
+        insertedIds: MutableList<Long>,
+        allNewMessages: MutableList<Message>,
+        state: CompressionState
+    ): Boolean {
+        var compressVersion: Int? = null
+        for (tr in toolResults) {
+            val req = ContextCompression.parseCompressRequest(ContextCompression.contentText(tr.content))
+            if (req != null) compressVersion = req.summaryVersion
+        }
+        if (compressVersion != null) {
+            val row = if (compressVersion > 0) {
+                db.summaryDao().getByVersion(sessionId, compressVersion)
+            } else {
+                db.summaryDao().getLatest(sessionId)
+            }
+            val summaryText = row?.content?.trim().orEmpty()
+            if (summaryText.isNotEmpty()) {
+                applyCompressionInMemory(sessionId, messages, summaryText, insertedIds, allNewMessages)
+                state.hardReminded = false
+                state.localCompressCount = 0
+                state.lastRemindedPct = null
+                return true
+            }
+        }
+
+        attachTodoBlockIfNeeded(sessionId, messages, insertedIds, allNewMessages)
+
+        val limit = AppPreferences.contextWindowTokens
+        val auto = AppPreferences.contextAutoCompress
+        val hardPercent = AppPreferences.contextHardPercent
+        if (usage != null && auto) {
+            val snap = ContextCompression.contextSnapshot(
+                usage.promptTokens, usage.completionTokens, 0, limit
+            )
+            if (ContextCompression.hardDue(snap, hardPercent, auto)) {
+                val changed = ContextCompression.pruneToolResults(
+                    messages,
+                    AppPreferences.contextKeepToolChars,
+                    AppPreferences.contextKeepToolTailChars
+                )
+                if (changed > 0) {
+                    val est = ContextCompression.contextSnapshot(
+                        extraTokens = ContextCompression.estimateMessagesTokens(messages),
+                        limit = limit
+                    )
+                    if (!ContextCompression.hardDue(est, hardPercent, auto)) {
+                        // 裁剪后降到硬水位以下：不注入硬水位提醒、不压缩，继续正常对话
+                        return false
+                    }
+                }
+                if (!state.hardReminded) {
+                    persistInjected(
+                        sessionId,
+                        ContextCompression.buildHardHint(snap, hardPercent),
+                        messages, insertedIds, allNewMessages
+                    )
+                    state.hardReminded = true
+                    return false
+                }
+                if (state.localCompressCount < ContextCompression.CONTEXT_LOCAL_COMPRESS_MAX_RETRIES) {
+                    val localSummary = ContextCompression.buildLocalSummary(messages, snap)
+                    if (localSummary.isNotBlank()) {
+                        applyCompressionInMemory(sessionId, messages, localSummary, insertedIds, allNewMessages)
+                        state.localCompressCount++
+                        state.hardReminded = false
+                        Log.w(
+                            TAG,
+                            "<context_budget> 上下文达到硬水位（${ContextCompression.formatPercent(snap.percent)}），" +
+                                "模型未调用 compress_context，已由本地确定性摘要兜底压缩" +
+                                "（第 ${state.localCompressCount} 次）"
+                        )
+                        return true
+                    }
+                } else {
+                    Log.w(
+                        TAG,
+                        "<context_budget> 本地兜底压缩已达上限" +
+                            "（${ContextCompression.CONTEXT_LOCAL_COMPRESS_MAX_RETRIES} 次），跳过"
+                    )
+                }
+                return false
+            }
+        }
+
+        if (usage != null && auto) {
+            val threshold = AppPreferences.contextCompactThreshold
+            val step = AppPreferences.contextCompactRepeatStep
+            val used = usage.promptTokens + usage.completionTokens
+            if (ContextCompression.shouldRemind(used, limit, state.lastRemindedPct, threshold, step)) {
+                val snap = ContextCompression.contextSnapshot(
+                    usage.promptTokens, usage.completionTokens, 0, limit
+                )
+                persistInjected(
+                    sessionId,
+                    ContextCompression.buildSoftHint(snap, threshold),
+                    messages, insertedIds, allNewMessages
+                )
+                state.lastRemindedPct = snap.percent
+            }
+        }
+        return false
+    }
+
+    /** 用摘要重建内存 messages（不写摘要版本），并重新附加最新 todo 快照块。 */
+    private suspend fun applyCompressionInMemory(
+        sessionId: String,
+        messages: MutableList<DeepSeekClient.ChatMessage>,
+        summaryText: String,
+        insertedIds: MutableList<Long>,
+        allNewMessages: MutableList<Message>
+    ) {
+        val limit = AppPreferences.contextWindowTokens
+        val hardPercent = AppPreferences.contextHardPercent
+        val before = messages.toList()
+        val rebuilt = ContextCompression.rebuildMessages(
+            messages = messages,
+            summaryText = summaryText,
+            keepRecent = AppPreferences.contextKeepMessages,
+            maxToolChars = AppPreferences.contextKeepToolChars,
+            keepToolTailChars = AppPreferences.contextKeepToolTailChars,
+            limit = limit,
+            hardPercent = hardPercent
+        )
+        if (!ContextCompression.isCompressionSmaller(before, rebuilt)) {
+            Log.w(
+                TAG,
+                "压缩后上下文未变小（估算 ${ContextCompression.estimateMessagesTokens(before)} → " +
+                    "${ContextCompression.estimateMessagesTokens(rebuilt)} tokens），仍按当前摘要生效"
+            )
+        }
+        messages.clear()
+        messages.addAll(rebuilt)
+        attachTodoBlockIfNeeded(sessionId, messages, insertedIds, allNewMessages)
+    }
+
+    /** 每次 todo 变更后（以及轮开始/压缩重建后）把当前 <todo version=N> 快照落库为 inject_user 并追加到本轮消息。 */
+    private suspend fun attachTodoBlockIfNeeded(
+        sessionId: String,
+        messages: MutableList<DeepSeekClient.ChatMessage>,
+        insertedIds: MutableList<Long>,
+        allNewMessages: MutableList<Message>
+    ) {
+        val session = db.sessionDao().getSession(sessionId) ?: return
+        val items = db.todoDao().getItemsBySession(sessionId)
+        if (items.isEmpty()) return
+        val data = items.map { TodoBlock.TodoItemData(it.number, it.content, it.status) }
+        val block = TodoBlock.buildTodoBlockFromItems(
+            data, session.todoVersion, TodoBlock.countsOf(data)
+        ) ?: return
+        val latest = messages.asReversed().firstOrNull { ContextCompression.isTodoBlockMessage(it) }
+            ?.let { ContextCompression.contentText(it.content).trim() }
+        if (latest == block.trim()) return
+        persistInjected(sessionId, block, messages, insertedIds, allNewMessages)
     }
 
     // ==================== 注入（skill 名单 / OV 召回）与自动记忆 ====================
@@ -490,6 +807,7 @@ class ChatEngine(private val context: Context) {
         val injected = injectedContents(sessionId)
         val blocks = mutableListOf<String>()
         takeSkillBlock(injected)?.let { blocks.add(it) }
+        takeAgentMdBlock(injected)?.let { blocks.add(it) }
 
         if (AppPreferences.ovCommit) {
             val ovSessionId = ensureOvSession(sessionId)
@@ -542,6 +860,14 @@ class ChatEngine(private val context: Context) {
         if (tips.isBlank() || injected.any { Recall.USER_TIPS_OPEN in it }) return null
         return Recall.buildUserTipsBlock(tips)
     }
+
+    /** AGENT.md（filesDir/AGENT.md）每会话只注入一次；文件缺失/为空/已注入过返回 null。 */
+    private fun takeAgentMdBlock(injected: List<String>): String? =
+        AgentMd.takeAgentMdBlock(
+            AgentMd.fileIn(context.filesDir),
+            injected,
+            AgentMd.AGENT_MD_MAX_CHARS
+        )
 
     /** 每步召回：以整批消息（问题 / 助手信息 / 工具结果）为 query。 */
     private suspend fun maybeStepRecall(
@@ -627,6 +953,8 @@ class ChatEngine(private val context: Context) {
      */
     suspend fun deleteSession(sessionId: String) = withContext(Dispatchers.IO) {
         db.messageDao().deleteBySession(sessionId)
+        db.todoDao().deleteBySession(sessionId)
+        db.summaryDao().deleteBySession(sessionId)
         db.sessionDao().deleteById(sessionId)
     }
 

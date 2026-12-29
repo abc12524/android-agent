@@ -29,6 +29,9 @@ object Recall {
     const val USER_TIPS_CLOSE = "</user_tips>"
     const val USER_WARNING_OPEN = "<user_warning>"
     const val USER_WARNING_CLOSE = "</user_warning>"
+    const val AGENT_MD_OPEN = "<agent_md>"
+    const val TODO_BLOCK_PREFIX = "<todo version="
+    const val HISTORY_OPEN = "<history>"
     const val LEGACY_RECALL_PREFIX = "[自动检索的候选记忆"
     const val MIN_QUERY_LENGTH = 3
 
@@ -74,10 +77,12 @@ object Recall {
         }
     }
 
-    /** 是否为注入内容（skill 名单 / 召回 / profile / user_tips，含旧版 user 前缀格式）。 */
+    /** 是否为注入内容（skill 名单 / 召回 / profile / user_tips / AGENT.md / todo / 历史摘要，含旧版 user 前缀格式）。 */
     fun isInjectedContent(text: String): Boolean =
         text.startsWith(REMINDER_OPEN) || text.startsWith(LEGACY_RECALL_PREFIX) ||
-            RECALL_MARKER in text || PROFILE_MARKER in text || SKILL_MARK in text ||
+            text.startsWith(AGENT_MD_OPEN) || text.startsWith(TODO_BLOCK_PREFIX) ||
+            text.startsWith(HISTORY_OPEN) ||
+            AGENT_MD_OPEN in text || RECALL_MARKER in text || PROFILE_MARKER in text || SKILL_MARK in text ||
             OV_BLOCK_OPEN in text || USER_TIPS_OPEN in text || USER_WARNING_OPEN in text
 
     /** 由完整消息批次构造检索 query（含工具结果，避免只看首轮问题）。 */
