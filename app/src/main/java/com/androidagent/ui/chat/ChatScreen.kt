@@ -502,7 +502,7 @@ fun ChatScreen(
                                 costHit = state.costHit,
                                 costMiss = state.costMiss,
                                 costOut = state.costOut,
-                                family = state.modelFamily,
+                                family = state.modelName.ifBlank { state.modelFamily },
                                 balance = state.balance,
                                 contextUsed = state.contextUsed,
                                 contextLimit = state.contextLimit,
@@ -609,26 +609,15 @@ private fun StatusPill(generating: Boolean) {
 // ==================== 底部状态行（shell-tool-ui 状态栏的移动端映射） ====================
 
 /**
- * 单行等宽状态栏：会话号 · 上下文水位条+百分比 · ↑ 输入 ↓ 输出 · 缓存。
- * 数值压缩为 k/M（精确值在文末用量卡里），窄屏不再整行被省略号截断；
- * 左侧固定段（会话号 + 水位）与右侧可收缩段分开，右段不够宽时优先省略末尾缓存。
+ * 单行等宽状态栏：会话号 · 缓存命中率 · 模型名称。
+ * 上下文水位与 ↑/↓ token 明细已在文末用量卡展示，这里只留一眼可见的摘要，窄屏不再截断。
  */
 @Composable
 private fun StatusLine(state: ChatUiState, modifier: Modifier = Modifier) {
     val p = LocalTerminalPalette.current
-    val usage = state.lastUsage
-    val inputTokens = usage?.promptTokens ?: state.promptTokens
-    val outputTokens = usage?.completionTokens ?: state.completionTokens
-    val cacheTokens = usage?.promptCacheHitTokens ?: state.cacheHitTokens
-    val used = state.contextUsed
-    val limit = state.contextLimit
-    val pct = if (limit > 0 && used > 0) (used.toFloat() / limit).coerceIn(0f, 1f) else null
-    val pctColor = when {
-        pct == null -> p.muted
-        pct >= 0.9f -> p.err
-        pct >= 0.7f -> p.warn
-        else -> p.accent
-    }
+    val totalCache = state.cacheHitTokens + state.cacheMissTokens
+    val hitRate = if (totalCache > 0) state.cacheHitTokens * 100f / totalCache else null
+    val model = state.modelName.ifBlank { state.modelFamily }
 
     Row(
         modifier.fillMaxWidth(),
@@ -645,74 +634,31 @@ private fun StatusLine(state: ChatUiState, modifier: Modifier = Modifier) {
             Spacer(Modifier.width(8.dp))
         }
         Text(
-            "上下文",
+            "缓存命中率",
             fontFamily = FontFamily.Monospace,
             fontSize = 10.5.sp,
             color = p.muted,
             maxLines = 1,
         )
         Spacer(Modifier.width(5.dp))
-        if (pct != null) {
-            // 上下文水位条：底槽 + 随水位变色（青 → 黄 → 红）的填充
-            Box(
-                Modifier
-                    .width(40.dp)
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(p.hover),
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(pct.coerceAtLeast(0.04f))
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(pctColor),
-                )
-            }
-            Spacer(Modifier.width(5.dp))
-            Text(
-                "${"%.0f".format(pct * 100)}%",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.5.sp,
-                color = pctColor,
-                maxLines = 1,
-            )
-        } else {
-            Text(
-                "—",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.5.sp,
-                color = p.muted,
-                maxLines = 1,
-            )
-        }
-        Spacer(Modifier.width(10.dp))
         Text(
-            buildString {
-                append("↑${compactNum(inputTokens)} ↓${compactNum(outputTokens)}")
-                if (cacheTokens > 0) append(" · 缓存${compactNum(cacheTokens)}")
-            },
+            if (hitRate == null) "—" else "${"%.0f".format(hitRate)}%",
             fontFamily = FontFamily.Monospace,
             fontSize = 10.5.sp,
-            color = p.muted,
+            color = if (hitRate == null) p.muted else p.accent,
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            model,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.5.sp,
+            color = p.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
     }
-}
-
-/** token 数紧凑显示：1234 → 1.2k、128000 → 128k、1500000 → 1.5M */
-private fun compactNum(n: Int): String = when {
-    n >= 1_000_000 -> {
-        val v = n / 1_000_000.0
-        if (v % 1.0 == 0.0) "${v.toInt()}M" else "${"%.1f".format(v)}M"
-    }
-    n >= 1_000 -> {
-        val v = n / 1_000.0
-        if (v % 1.0 == 0.0) "${v.toInt()}k" else "${"%.1f".format(v)}k"
-    }
-    else -> n.toString()
 }
 
 // ==================== 待办面板（work_state todo） ====================

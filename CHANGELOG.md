@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- 修复缓存命中统计：usage 解析统一为 `parseUsage`，兼容原生 `prompt_cache_hit_tokens` /
+  `prompt_cache_miss_tokens` 与 OpenAI 标准 `prompt_tokens_details.cached_tokens`
+  （miss = prompt - cached）；会话累计取「会话总计」与「消息累加」的较大值，修复命中/未命中恒为 0
+- 底部状态栏改展示缓存命中率与模型名（去掉与用量卡重复的上下文水位条和 ↑/↓ token）；
+  用量卡模型名展示完整模型（`modelName`），空值回退模型家族
 - UI 细节优化：ok/warn 语义色调深到 700 档（白底对比度 ≥4.5:1），占位符与次要文案统一用 muted，
   `faint` 仅保留给装饰图形；用户气泡改为 accent 同色系浅青底 + 描边并去阴影
 - 底部状态栏改为紧凑排版：上下文水位条 + 百分比 + k/M 缩写 token，窄屏不再整行被省略号截断；

@@ -446,7 +446,7 @@ internal fun StreamChatList(
                     costHit = state.costHit,
                     costMiss = state.costMiss,
                     costOut = state.costOut,
-                    family = state.modelFamily,
+                    family = state.modelName.ifBlank { state.modelFamily },
                     balance = state.balance,
                     contextUsed = state.contextUsed,
                     contextLimit = state.contextLimit,

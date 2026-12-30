@@ -283,15 +283,7 @@ class DeepSeekClient {
                 )
             }?.toList() ?: emptyList()
 
-            val usage = json.getAsJsonObject("usage")?.let { usageObj ->
-                Usage(
-                    promptTokens = usageObj.get("prompt_tokens")?.asInt ?: 0,
-                    completionTokens = usageObj.get("completion_tokens")?.asInt ?: 0,
-                    totalTokens = usageObj.get("total_tokens")?.asInt ?: 0,
-                    promptCacheHitTokens = usageObj.get("prompt_cache_hit_tokens")?.asInt ?: 0,
-                    promptCacheMissTokens = usageObj.get("prompt_cache_miss_tokens")?.asInt ?: 0
-                )
-            }
+            val usage = json.getAsJsonObject("usage")?.let { parseUsage(it) }
 
             Result.success(ChatResponse(choices = choices, usage = usage))
 
@@ -498,13 +490,45 @@ class DeepSeekClient {
         awaitClose { }
     }
 
+    /**
+     * 解析 usage，兼容两种缓存字段表达：
+     * - DeepSeek 原生 prompt_cache_hit_tokens / prompt_cache_miss_tokens
+     * - OpenAI 标准 prompt_tokens_details.cached_tokens（miss = prompt - cached）
+     * 网关若返回后一种，旧实现会把命中/未命中都读成 0。
+     */
     private fun parseUsage(usageObj: com.google.gson.JsonObject): Usage {
+        fun intOrNull(key: String): Int? = usageObj.get(key)
+            ?.takeIf { !it.isJsonNull }
+            ?.let { runCatching { it.asInt }.getOrNull() }
+
+        val prompt = intOrNull("prompt_tokens") ?: 0
+        val completion = intOrNull("completion_tokens") ?: 0
+        val total = intOrNull("total_tokens") ?: (prompt + completion)
+
+        val nativeHit = intOrNull("prompt_cache_hit_tokens")
+        val nativeMiss = intOrNull("prompt_cache_miss_tokens")
+        val cached = usageObj.get("prompt_tokens_details")
+            ?.takeIf { it.isJsonObject }
+            ?.asJsonObject
+            ?.get("cached_tokens")
+            ?.takeIf { !it.isJsonNull }
+            ?.let { runCatching { it.asInt }.getOrNull() }
+
+        // 原生字段存在且有值时优先；缺失或全 0 而 details 有缓存数时回退 OpenAI 口径
+        val useNative = (nativeHit != null || nativeMiss != null) &&
+            ((nativeHit ?: 0) > 0 || (nativeMiss ?: 0) > 0 || cached == null)
+        val hit = if (useNative) nativeHit ?: 0 else cached ?: 0
+        val miss = if (useNative) {
+            nativeMiss ?: (prompt - hit).coerceAtLeast(0)
+        } else {
+            (prompt - hit).coerceAtLeast(0)
+        }
         return Usage(
-            promptTokens = usageObj.get("prompt_tokens")?.asInt ?: 0,
-            completionTokens = usageObj.get("completion_tokens")?.asInt ?: 0,
-            totalTokens = usageObj.get("total_tokens")?.asInt ?: 0,
-            promptCacheHitTokens = usageObj.get("prompt_cache_hit_tokens")?.asInt ?: 0,
-            promptCacheMissTokens = usageObj.get("prompt_cache_miss_tokens")?.asInt ?: 0
+            promptTokens = prompt,
+            completionTokens = completion,
+            totalTokens = total,
+            promptCacheHitTokens = hit,
+            promptCacheMissTokens = miss,
         )
     }
 

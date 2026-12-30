@@ -39,6 +39,8 @@ data class ChatUiState(
     val costMiss: Double = 0.0,
     val costOut: Double = 0.0,
     val modelFamily: String = "flash",
+    /** 完整模型名（如 deepseek-v4-flash），用于状态栏与用量卡展示 */
+    val modelName: String = "",
     val lastUsage: DeepSeekClient.Usage? = null,
     /** 上下文用量：最近一次 API 响应的 prompt+completion tokens */
     val contextUsed: Int = 0,
@@ -210,8 +212,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     sessionTitle = session?.title ?: "新对话",
                     promptTokens = session?.totalPromptTokens ?: 0,
                     completionTokens = session?.totalCompletionTokens ?: 0,
-                    cacheHitTokens = session?.totalCacheHitTokens ?: 0,
-                    cacheMissTokens = session?.totalCacheMissTokens ?: 0,
+                    // 会话累计与消息累加取大值：避免旧会话累计字段缺失时整块显示 0
+                    cacheHitTokens = maxOf(
+                        session?.totalCacheHitTokens ?: 0,
+                        messages.sumOf { it.promptCacheHitTokens },
+                    ),
+                    cacheMissTokens = maxOf(
+                        session?.totalCacheMissTokens ?: 0,
+                        messages.sumOf { it.promptCacheMissTokens },
+                    ),
                     todayPromptTokens = todayPrompt,
                     todayCompletionTokens = todayCompletion,
                     todayCacheHit = todayHit,
@@ -220,6 +229,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     costMiss = costMiss,
                     costOut = costOut,
                     modelFamily = Billing.modelFamily(family),
+                    modelName = family,
                     balance = session?.balance ?: "",
                     lastUsage = messages.lastOrNull { it.role == "assistant" && it.promptTokens > 0 }?.let {
                         DeepSeekClient.Usage(
