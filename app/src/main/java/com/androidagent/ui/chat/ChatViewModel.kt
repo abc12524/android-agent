@@ -16,8 +16,28 @@ import com.androidagent.data.model.Message
 import com.androidagent.data.model.TodoItem
 import com.androidagent.engine.ChatEngine
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+/** 流式发布节拍间隔（毫秒）：累积 delta 后按此节奏刷新界面快照 */
+private const val STREAM_PUBLISH_MS = 40L
+
+/**
+ * 打字机平滑：每个节拍从缓冲里多露出的字符数（自适应追赶）。
+ * 落后很少时逐字推出（40ms 韩 3 字 ≈ 75 字/秒），落后很多时按比例加速，不会越拖越远。
+ */
+private fun nextShown(shown: Int, target: Int): Int {
+    val lag = target - shown
+    if (lag <= 0) return target
+    val step = when {
+        lag > 400 -> lag / 4
+        lag > 60 -> 16
+        else -> 3
+    }
+    return shown + step.coerceAtLeast(1)
+}
 
 data class ChatUiState(
     val messages: List<Message> = emptyList(),
@@ -263,10 +283,57 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             streamingContent = "", streamingReasoning = ""
         )
         viewModelScope.launch {
+            // 流式缓冲：onDelta 在 IO 线程追加，主线程协程按 STREAM_PUBLISH_MS 轮询发布快照。
+            // 逐个 delta 直接写 uiState 会每个 token 触发一次整页重组（掉帧，观感是一大段一大段跳）。
+            val lock = Any()
+            val contentBuf = StringBuilder()
+            val reasoningBuf = StringBuilder()
+            // 已露出的字符数：每个节拍只向前推一点，形成打字机观感（而不是整块蹦出）
+            var shownContent = 0
+            var shownReasoning = 0
+            fun publishStream() {
+                val (content, reasoning) = synchronized(lock) {
+                    shownContent = nextShown(
+                        shownContent.coerceAtMost(contentBuf.length), contentBuf.length
+                    )
+                    shownReasoning = nextShown(
+                        shownReasoning.coerceAtMost(reasoningBuf.length), reasoningBuf.length
+                    )
+                    contentBuf.substring(0, shownContent) to reasoningBuf.substring(0, shownReasoning)
+                }
+                if (content != uiState.streamingContent || reasoning != uiState.streamingReasoning) {
+                    uiState = uiState.copy(streamingContent = content, streamingReasoning = reasoning)
+                }
+            }
+            val publishJob = launch {
+                while (isActive) {
+                    delay(STREAM_PUBLISH_MS)
+                    publishStream()
+                }
+            }
             try {
-                // 使用可靠的非流式路径发送（此前线上可用），确保一定有响应。
-                // sendMessageStream 为休眠代码，待诊断后再启用流式。
-                val result = engine.sendMessage(currentSessionId, text, imageFilePath)
+                val result = engine.sendMessageStream(
+                    currentSessionId, text, imageFilePath,
+                    onDelta = { delta -> synchronized(lock) { contentBuf.append(delta) } },
+                    onReasoningDelta = { delta -> synchronized(lock) { reasoningBuf.append(delta) } },
+                    onRoundStart = {
+                        // 新一轮开始：上一轮正文已落库并由 Room Flow 渲成消息，清空流式缓冲避免多轮文字串接
+                        // （清空后的快照由 40ms 轮询在主线线程发布）
+                        synchronized(lock) {
+                            contentBuf.setLength(0)
+                            reasoningBuf.setLength(0)
+                        }
+                    },
+                    onRoundCommitted = {
+                        // 本轮回复（含工具调用）已落库：清空流式缓冲，避免工具执行期间
+                        // 同段文字既在思考流卡片里又在流式块里重复出现
+                        synchronized(lock) {
+                            contentBuf.setLength(0)
+                            reasoningBuf.setLength(0)
+                        }
+                    },
+                )
+                publishJob.cancel()
                 result.fold(
                     onSuccess = { chatResult ->
                         uiState = uiState.copy(
@@ -301,6 +368,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 )
             } catch (e: Throwable) {
+                publishJob.cancel()
                 uiState = uiState.copy(
                     isLoading = false,
                     error = "发送失败: ${e.message}",

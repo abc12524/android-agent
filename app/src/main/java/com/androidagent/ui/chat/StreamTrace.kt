@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import com.androidagent.data.model.Message
 import com.androidagent.ui.theme.AppRadii
 import com.androidagent.ui.theme.LocalTerminalPalette
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -387,6 +388,20 @@ internal fun StreamChatList(
         msg.role != "system" && (!injected || state.showInjected || isWarning)
     }
     val streamItems = remember(display) { groupStreamItems(display) }
+    // 正在执行的工具（已发起 tool_call 但还没拿到结果）：用于流式占位提示 + 耗时计时
+    val running = remember(display) { runningTool(display) }
+    var waitingSeconds by remember { mutableStateOf(0L) }
+    LaunchedEffect(running?.label, running?.sinceMs) {
+        val r = running
+        if (r == null) {
+            waitingSeconds = 0L
+            return@LaunchedEffect
+        }
+        while (true) {
+            waitingSeconds = ((System.currentTimeMillis() - r.sinceMs) / 1000L).coerceAtLeast(0L)
+            delay(500L)
+        }
+    }
 
     LaunchedEffect(streamItems.size, state.isLoading) {
         if (!state.isLoading && streamItems.isNotEmpty()) {
@@ -433,6 +448,8 @@ internal fun StreamChatList(
                     content = state.streamingContent,
                     reasoning = state.streamingReasoning,
                     showReasoning = state.showReasoning,
+                    runningTool = running?.label,
+                    waitingSeconds = waitingSeconds,
                 )
             }
         }
@@ -940,19 +957,53 @@ private fun DiffLine(line: String) {
     )
 }
 
+/**
+ * 流式推理文本只保留末尾若干行：思考很长时 maxLines 截断后内容不再变化，看起来像“卡住”，
+ * 取尾部可保证始终看到最新出现的文字。
+ */
+internal fun streamingTailLines(text: String, maxLines: Int): String {
+    if (text.isEmpty() || maxLines <= 0) return text
+    val lines = text.split('\n')
+    if (lines.size <= maxLines) return text
+    return lines.subList(lines.size - maxLines, lines.size).joinToString("\n")
+}
+
+/**
+ * 正在执行的工具：最后一条 assistant 已发起 tool_calls，但仍有调用没有对应的 tool 结果。
+ * 工具执行（shell / python / ssh）可能要跑很久，界面据此显示「正在执行 xxx… 12s」而不是干等。
+ */
+internal data class RunningTool(val label: String, val sinceMs: Long)
+
+internal fun runningTool(messages: List<Message>): RunningTool? {
+    val idx = messages.indexOfLast { it.role == "assistant" }
+    if (idx < 0) return null
+    val msg = messages[idx]
+    val calls = parseToolCalls(msg.toolCalls)
+    if (calls.isEmpty()) return null
+    val doneIds = messages.subList(idx + 1, messages.size)
+        .filter { it.role == "tool" }
+        .mapNotNull { it.toolCallId }
+        .toSet()
+    val pending = calls.firstOrNull { it.id == null || it.id !in doneIds } ?: return null
+    val args = argsOf(pending.args)
+    return RunningTool(toolTitle(pending.name, args, isScriptCall(args)), msg.timestamp)
+}
+
 /** 流式中的思考流：灰色斜体等宽推理文本 + 正文，无卡片 */
 @Composable
 internal fun StreamingTraceBlock(
     content: String,
     reasoning: String,
     showReasoning: Boolean,
+    runningTool: String? = null,
+    waitingSeconds: Long = 0L,
 ) {
     val p = LocalTerminalPalette.current
     Column(Modifier.fillMaxWidth()) {
         if (reasoning.isNotBlank() && showReasoning) {
             SelectionContainer {
                 Text(
-                    reasoning,
+                    streamingTailLines(reasoning, 12),
                     fontSize = 12.5.sp,
                     lineHeight = 19.sp,
                     fontFamily = FontFamily.Monospace,
@@ -972,7 +1023,11 @@ internal fun StreamingTraceBlock(
                 StreamingDots()
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "正在思考…",
+                    buildString {
+                        if (!runningTool.isNullOrBlank()) append("正在执行 $runningTool…")
+                        else append("正在思考…")
+                        if (waitingSeconds >= 1L) append(" ${waitingSeconds}s")
+                    },
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
                     color = p.muted,

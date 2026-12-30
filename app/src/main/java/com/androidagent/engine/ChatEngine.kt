@@ -16,7 +16,12 @@ import com.androidagent.data.todo.SummaryOps
 import com.androidagent.data.todo.TodoBlock
 import com.androidagent.data.tools.ToolRegistry
 import com.google.gson.Gson
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.*
@@ -41,6 +46,14 @@ class ChatEngine(private val context: Context) {
     private val toolRegistry = ToolRegistry(context)
     private val recallEngine = RecallEngine()
     private val db = AppDatabase.getInstance(context)
+
+    /** 记忆抓取/提交不阻塞界面：消息已落库，收尾网络请求放后台串行执行（保持调用顺序） */
+    private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val bgMutex = Mutex()
+
+    private fun runBg(block: suspend () -> Unit) {
+        bgScope.launch { bgMutex.withLock { block() } }
+    }
 
     data class ChatResult(
         val assistantContent: String,
@@ -199,7 +212,7 @@ class ChatEngine(private val context: Context) {
 
                 val toolCalls = assistantMsg.toolCalls
                 if (toolCalls.isNullOrEmpty() || finishReason == "stop") {
-                    captureRound(sessionId, listOf(apiAssistantMsg))
+                    runBg { captureRound(sessionId, listOf(apiAssistantMsg)) }
                     if (overthinking && ToolRoundPolicy.canRetryAfterThinking(maxRounds, round)) {
                         // 思考超时：注入提示（落库重放，保持历史跨轮一致）后再来一轮，让模型直接作答
                         thinkingBreakerFired = true
@@ -244,7 +257,7 @@ class ChatEngine(private val context: Context) {
                     messages.add(toolApiMsg)
                     roundMessages.add(toolApiMsg)
                 }
-                captureRound(sessionId, roundMessages)
+                runBg { captureRound(sessionId, roundMessages) }
 
                 // 工具结果之后：处理 compress_context / todo 快照 / 硬水位 / 软提醒
                 val compressed = handleToolBoundary(
@@ -274,9 +287,7 @@ class ChatEngine(private val context: Context) {
             }
 
             // 本轮结束：提交 OV session（触发记忆提取）
-            commitTurn(sessionId)
-
-            // 更新会话统计
+            runBg { commitTurn(sessionId) }
             val msgCount = db.messageDao().getMessagesBySessionSync(sessionId).size
             db.sessionDao().updateStats(sessionId, System.currentTimeMillis(), msgCount)
 
@@ -305,7 +316,11 @@ class ChatEngine(private val context: Context) {
         userMessage: String,
         imageFilePath: String? = null,
         onDelta: (content: String) -> Unit,
-        onReasoningDelta: (content: String) -> Unit = {}
+        onReasoningDelta: (content: String) -> Unit = {},
+        /** 新一轮 SSE 开始前回调：上层据此清空流式缓冲（上一轮正文已落库显示） */
+        onRoundStart: () -> Unit = {},
+        /** 本轮助手消息（含 tool_calls）落库后回调：上层清空流式缓冲，工具执行期间不重复展示 */
+        onRoundCommitted: () -> Unit = {}
     ): Result<ChatResult> = withContext(Dispatchers.IO) {
         val apiKey = AppPreferences.deepSeekApiKey
         if (apiKey.isBlank()) {
@@ -369,6 +384,8 @@ class ChatEngine(private val context: Context) {
 
             while (ToolRoundPolicy.canRunRound(maxRounds, round)) {
                 maybeStepRecall(sessionId, messages, insertedIds, allNewMessages)
+                // 新一轮开始：通知上层清空流式缓冲，避免多轮正文串在一起
+                onRoundStart()
                 val roundStartMs = System.currentTimeMillis()
                 val contentBuilder = StringBuilder()
                 val reasoningBuilder = StringBuilder()
@@ -439,6 +456,8 @@ class ChatEngine(private val context: Context) {
                 val msgId = db.messageDao().insert(assistantEntity)
                 insertedIds.add(msgId)
                 allNewMessages.add(assistantEntity.copy(id = msgId))
+                // 本轮正文已落库（UI 由 Room Flow 渲染）：通知上层清空流式缓冲
+                onRoundCommitted()
 
                 // 添加到 API 消息列表
                 val assistantApiMsg = DeepSeekClient.ChatMessage(
@@ -454,7 +473,7 @@ class ChatEngine(private val context: Context) {
 
                 // 检查是否结束
                 if (toolCalls.isNullOrEmpty() || de.finishReason == "stop") {
-                    captureRound(sessionId, listOf(assistantApiMsg))
+                    runBg { captureRound(sessionId, listOf(assistantApiMsg)) }
                     if (overthinking && ToolRoundPolicy.canRetryAfterThinking(maxRounds, round)) {
                         // 思考超时：注入提示（落库重放，保持历史跨轮一致）后再来一轮，让模型直接作答
                         thinkingBreakerFired = true
@@ -497,7 +516,7 @@ class ChatEngine(private val context: Context) {
                     messages.add(toolApiMsg)
                     roundMessages.add(toolApiMsg)
                 }
-                captureRound(sessionId, roundMessages)
+                runBg { captureRound(sessionId, roundMessages) }
 
                 // 工具结果之后：处理 compress_context / todo 快照 / 硬水位 / 软提醒
                 val compressed = handleToolBoundary(
@@ -527,9 +546,7 @@ class ChatEngine(private val context: Context) {
             }
 
             // 本轮结束：提交 OV session（触发记忆提取）
-            commitTurn(sessionId)
-
-            // 更新会话统计
+            runBg { commitTurn(sessionId) }
             val msgCount = db.messageDao().getMessagesBySessionSync(sessionId).size
             db.sessionDao().updateStats(sessionId, System.currentTimeMillis(), msgCount)
 

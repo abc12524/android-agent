@@ -1383,7 +1383,7 @@ private fun StreamingReply(content: String, reasoning: String) {
             StreamingReasoning(reasoning, modifier = Modifier.padding(bottom = 4.dp))
         }
         // 助手正文：与已完成的消息一致，整宽无气泡
-        Column(Modifier.fillMaxWidth().animateContentSize(tween(220))) {
+        Column(Modifier.fillMaxWidth()) {
             if (content.isBlank()) {
                 Row(
                     Modifier.padding(vertical = 4.dp),
@@ -1667,7 +1667,7 @@ private fun ReasoningCard(
 @Composable
 private fun StreamingReasoning(reasoning: String, modifier: Modifier = Modifier) {
     val p = LocalTerminalPalette.current
-    Column(modifier.fillMaxWidth().animateContentSize(tween(180))) {
+    Column(modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "▾ 思考过程",
@@ -1680,7 +1680,7 @@ private fun StreamingReasoning(reasoning: String, modifier: Modifier = Modifier)
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            reasoning,
+            streamingTailLines(reasoning, 8),
             fontSize = 12.5.sp,
             fontFamily = FontFamily.Monospace,
             fontStyle = FontStyle.Italic,

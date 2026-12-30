@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- 流式输出优化（解决「刷新一大段 / 停顿很久」）：
+  - `ChatViewModel.sendMessage` 重新启用流式引擎 `engine.sendMessageStream`（此前为「休眠代码」，
+    实际走非流式 `engine.sendMessage`，整段回复才一次性出现）
+  - 流式发布节拍 + 打字机平滑：onDelta 只在 IO 线程追回缓冲，主线程每 40ms 发布一次快照，
+    并且每次只多露出少量字符（`nextShown` 自适应追赶，落后过多时按比例加速），
+    不再每个 token 触发整页重组，也不会整块蹦出
+  - 流式 SSE 专用 OkHttp 客户端读超时 120s → 300s（思考模型长时间无字节不再被误判超时）
+  - `ChatEngine.sendMessageStream` 新增 `onRoundStart` / `onRoundCommitted` 回调：
+    轮开始与回合落库后清空流式缓冲，多轮不串接、工具执行期间不重复展示
+  - 工具执行期间占位提示：`runningTool()` 从未得结果的 tool_call 推断当前工具名（Shell / Python / SSH / Script…），
+    流式占位区显示「正在执行 xxx… 12s」并每秒计时，不再只是「正在思考…」
+  - 记忆抓取/提交（`captureRound` / `commitTurn`）改为后台串行执行，不再拖在回合结束前（去掉「字已出完但还在思考」）
+  - 流式推理文本只展示尾部若干行（`streamingTailLines`），并去掉流式区域 `animateContentSize` 动画
 - 修复工具调用轮报 `JsonNull`（`UnsupportedOperationException: JsonNull`）：非流式 `chat()` 响应解析
   改为空值安全取值（`optStr` / `optInt` / `optObj` / `optArr`），工具调用轮的 assistant 消息里
   `content: null`、`reasoning_content: null`、`function` 缺字段等不再因 `.asString` 崩溃；

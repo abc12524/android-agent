@@ -36,6 +36,11 @@ private fun com.google.gson.JsonObject.optArr(key: String): com.google.gson.Json
 
 class DeepSeekClient {
 
+    companion object {
+        /** 流式 SSE 读超时：长思考/工具链路口可能长时间无字节，给 5 分钟 */
+        private const val STREAM_READ_TIMEOUT_SECONDS = 300L
+    }
+
     private val gson = Gson()
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -345,7 +350,11 @@ class DeepSeekClient {
                 .post(jsonBody.toRequestBody(jsonMediaType))
                 .build()
 
-            val call = client.newCall(request)
+            // 流式专用客户端：思考模型可能几十秒不出字节，默认 120s 读超时会误判超时（流式“无响应”的元凶）
+            val streamClient = client.newBuilder()
+                .readTimeout(STREAM_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .build()
+            val call = streamClient.newCall(request)
             val response = call.execute()
 
             if (!response.isSuccessful) {
