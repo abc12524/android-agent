@@ -432,7 +432,12 @@ fun ChatScreen(
                         }
                     }
                 } else if (state.newUi) {
-                    StreamChatList(state, listState)
+                    StreamChatList(
+                        state = state,
+                        listState = listState,
+                        streaming = { viewModel.streaming },
+                        onDeferredChange = viewModel::setStreamDeferred,
+                    )
                 } else {
                     // 过滤 system；注入消息（skill 名单 / OV 召回）默认隐藏，设置中可开启
                     // user_warning（工具轮耗尽告警）始终以 ⚠ 黄色提示展示
@@ -454,12 +459,16 @@ fun ChatScreen(
                             listState.animateScrollToItem(lastRealIndex)
                         }
                     }
-                    // 流式输出：持续贴合最新内容（瞬间滚动，降低跳动感）
-                    LaunchedEffect(state.streamingContent.length) {
-                        if (state.isLoading) {
-                            listState.scrollToItem(chatItems.size)
-                        }
-                    }
+                    // 流式输出：上滑离开底部挂起刷新；底部带内自动跟随最新内容（瞬间滚动，降低跳动感）
+                    StreamingScrollCoordinator(
+                        listState = listState,
+                        isLoading = state.isLoading,
+                        targetIndex = chatItems.size,
+                        streamLength = {
+                            viewModel.streaming.let { it.content.length + it.reasoning.length }
+                        },
+                        onDeferredChange = viewModel::setStreamDeferred,
+                    )
 
                     LazyColumn(
                         state = listState,
@@ -483,12 +492,13 @@ fun ChatScreen(
                                 is ChatItem.ToolRun -> SelectionContainer { ToolRunCard(it.steps) }
                             }
                         }
-                        // 流式输出（进行中的回复）
+                        // 流式输出（进行中的回复）：item 作用域读独立流式状态，不牵连整页
                         if (state.isLoading) {
                             item(key = "streaming") {
+                                val s = viewModel.streaming
                                 StreamingReply(
-                                    content = state.streamingContent,
-                                    reasoning = state.streamingReasoning,
+                                    content = s.content,
+                                    reasoning = s.reasoning,
                                 )
                             }
                         }
@@ -1399,7 +1409,7 @@ private fun StreamingReply(content: String, reasoning: String) {
                     )
                 }
             } else {
-                MarkdownBody(content)
+                MarkdownBody(content, streaming = true)
                 // 光标脉冲
                 BlinkingCursor(color = p.muted)
             }
@@ -1679,16 +1689,8 @@ private fun StreamingReasoning(reasoning: String, modifier: Modifier = Modifier)
             BlinkingCursor(color = p.muted)
         }
         Spacer(Modifier.height(4.dp))
-        Text(
-            streamingTailLines(reasoning, 8),
-            fontSize = 12.5.sp,
-            fontFamily = FontFamily.Monospace,
-            fontStyle = FontStyle.Italic,
-            lineHeight = 19.sp,
-            color = p.muted,
-            maxLines = 8,
-            overflow = TextOverflow.Ellipsis,
-        )
+        // 固定高度预览 + 自动贴底 + 溢出渐隐（对齐 kelivo 思考 preview 态）
+        StreamingReasoningPreview(reasoning)
     }
 }
 

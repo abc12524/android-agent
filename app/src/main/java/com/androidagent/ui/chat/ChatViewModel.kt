@@ -21,30 +21,22 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/** 流式发布节拍间隔（毫秒）：累积 delta 后按此节奏刷新界面快照 */
-private const val STREAM_PUBLISH_MS = 40L
+/** 流式发布节拍间隔（毫秒）：与 kelivo-agent 对齐 50ms 一拍 */
+private const val STREAM_PUBLISH_MS = 50L
 
 /**
- * 打字机平滑：每个节拍从缓冲里多露出的字符数（自适应追赶）。
- * 落后很少时逐字推出（40ms 韩 3 字 ≈ 75 字/秒），落后很多时按比例加速，不会越拖越远。
+ * 流式展示状态：独立于 [ChatUiState]，只有流式块读取（provider/lambda 读取），
+ * 避免每拍刷新触发整页 ChatScreen 重组。
  */
-private fun nextShown(shown: Int, target: Int): Int {
-    val lag = target - shown
-    if (lag <= 0) return target
-    val step = when {
-        lag > 400 -> lag / 4
-        lag > 60 -> 16
-        else -> 3
-    }
-    return shown + step.coerceAtLeast(1)
-}
+data class StreamingDisplay(
+    val content: String = "",
+    val reasoning: String = "",
+)
 
 data class ChatUiState(
     val messages: List<Message> = emptyList(),
     val isLoading: Boolean = false,
     val error: String? = null,
-    val streamingContent: String = "",
-    val streamingReasoning: String = "",
     val sessionTitle: String = "新对话",
     val promptTokens: Int = 0,
     val completionTokens: Int = 0,
@@ -87,6 +79,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     var uiState by mutableStateOf(ChatUiState())
         private set
+
+    /** 流式展示状态（打字机平滑后的 content/reasoning），仅流式块读取 */
+    var streaming by mutableStateOf(StreamingDisplay())
+        private set
+
+    // 流式缓冲：onDelta 在 IO 线程写入，主线程按节拍推进；所有访问在 streamLock 内
+    private val streamLock = Any()
+    private val contentSmoother = StreamSmoother()
+    private val reasoningSmoother = StreamSmoother()
+    /** 用户上滑浏览历史时挂起流式刷新（平滑器照常推进，仅不刷新界面） */
+    private var streamDeferred = false
 
     private var currentSessionId: String = ""
     private var loadJob: Job? = null
@@ -278,69 +281,51 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendMessage(text: String, imageFilePath: String? = null) {
         if ((text.isBlank() && imageFilePath.isNullOrBlank()) || uiState.isLoading) return
-        uiState = uiState.copy(
-            isLoading = true, error = null,
-            streamingContent = "", streamingReasoning = ""
-        )
+        uiState = uiState.copy(isLoading = true, error = null)
+        clearStreaming()
         viewModelScope.launch {
-            // 流式缓冲：onDelta 在 IO 线程追加，主线程协程按 STREAM_PUBLISH_MS 轮询发布快照。
-            // 逐个 delta 直接写 uiState 会每个 token 触发一次整页重组（掉帧，观感是一大段一大段跳）。
-            val lock = Any()
-            val contentBuf = StringBuilder()
-            val reasoningBuf = StringBuilder()
-            // 已露出的字符数：每个节拍只向前推一点，形成打字机观感（而不是整块蹦出）
-            var shownContent = 0
-            var shownReasoning = 0
-            fun publishStream() {
-                val (content, reasoning) = synchronized(lock) {
-                    shownContent = nextShown(
-                        shownContent.coerceAtMost(contentBuf.length), contentBuf.length
-                    )
-                    shownReasoning = nextShown(
-                        shownReasoning.coerceAtMost(reasoningBuf.length), reasoningBuf.length
-                    )
-                    contentBuf.substring(0, shownContent) to reasoningBuf.substring(0, shownReasoning)
-                }
-                if (content != uiState.streamingContent || reasoning != uiState.streamingReasoning) {
-                    uiState = uiState.copy(streamingContent = content, streamingReasoning = reasoning)
-                }
-            }
+            // 流式缓冲：onDelta 在 IO 线程追加，主线程每 STREAM_PUBLISH_MS 推进一拍平滑器并发布快照。
+            // 平滑器按 backlog 分段取片 + 滑动平均，输出平稳且天然 clamp 到目标长度（不会越界）。
             val publishJob = launch {
                 while (isActive) {
                     delay(STREAM_PUBLISH_MS)
-                    publishStream()
+                    publishStreamTick()
                 }
             }
             try {
                 val result = engine.sendMessageStream(
                     currentSessionId, text, imageFilePath,
-                    onDelta = { delta -> synchronized(lock) { contentBuf.append(delta) } },
-                    onReasoningDelta = { delta -> synchronized(lock) { reasoningBuf.append(delta) } },
+                    onDelta = { delta -> synchronized(streamLock) { contentSmoother.append(delta) } },
+                    onReasoningDelta = { delta -> synchronized(streamLock) { reasoningSmoother.append(delta) } },
                     onRoundStart = {
                         // 新一轮开始：上一轮正文已落库并由 Room Flow 渲成消息，清空流式缓冲避免多轮文字串接
-                        // （清空后的快照由 40ms 轮询在主线线程发布）
-                        synchronized(lock) {
-                            contentBuf.setLength(0)
-                            reasoningBuf.setLength(0)
+                        synchronized(streamLock) {
+                            contentSmoother.clear()
+                            reasoningSmoother.clear()
                         }
                     },
                     onRoundCommitted = {
                         // 本轮回复（含工具调用）已落库：清空流式缓冲，避免工具执行期间
                         // 同段文字既在思考流卡片里又在流式块里重复出现
-                        synchronized(lock) {
-                            contentBuf.setLength(0)
-                            reasoningBuf.setLength(0)
+                        synchronized(streamLock) {
+                            contentSmoother.clear()
+                            reasoningSmoother.clear()
                         }
                     },
                 )
                 publishJob.cancel()
+                // 收尾贴齐当前目标，避免残留滞后（随后切换为落库消息展示）
+                applyStreaming(synchronized(streamLock) {
+                    contentSmoother.flush()
+                    reasoningSmoother.flush()
+                    StreamingDisplay(contentSmoother.visible(), reasoningSmoother.visible())
+                })
                 result.fold(
                     onSuccess = { chatResult ->
+                        clearStreaming()
                         uiState = uiState.copy(
                             isLoading = false,
                             error = null,
-                            streamingContent = "",
-                            streamingReasoning = "",
                             lastUsage = chatResult.usage,
                             contextUsed = if (chatResult.contextUsed > 0) {
                                 chatResult.contextUsed
@@ -359,24 +344,62 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         refreshBalance()
                     },
                     onFailure = { e ->
+                        clearStreaming()
                         uiState = uiState.copy(
                             isLoading = false,
-                            error = e.message ?: "未知错误",
-                            streamingContent = "",
-                            streamingReasoning = ""
+                            error = e.message ?: "未知错误"
                         )
                     }
                 )
             } catch (e: Throwable) {
                 publishJob.cancel()
+                clearStreaming()
                 uiState = uiState.copy(
                     isLoading = false,
-                    error = "发送失败: ${e.message}",
-                    streamingContent = "",
-                    streamingReasoning = ""
+                    error = "发送失败: ${e.message}"
                 )
             }
         }
+    }
+
+    /** 主线程节拍：推进平滑器并发布当前可见切片 */
+    private fun publishStreamTick() {
+        val next = synchronized(streamLock) {
+            contentSmoother.advance()
+            reasoningSmoother.advance()
+            StreamingDisplay(contentSmoother.visible(), reasoningSmoother.visible())
+        }
+        applyStreaming(next)
+    }
+
+    private fun applyStreaming(next: StreamingDisplay) {
+        if (streamDeferred) return
+        if (next != streaming) streaming = next
+    }
+
+    /**
+     * 用户上滑浏览历史/离开底部时挂起流式刷新；回到底部或静置后恢复。
+     * 挂起期间平滑器照常推进，恢复时直接应用当前进度（不会积压后爆发）。
+     */
+    fun setStreamDeferred(deferred: Boolean) {
+        if (streamDeferred == deferred) return
+        streamDeferred = deferred
+        if (!deferred) {
+            applyStreaming(
+                synchronized(streamLock) {
+                    StreamingDisplay(contentSmoother.visible(), reasoningSmoother.visible())
+                }
+            )
+        }
+    }
+
+    private fun clearStreaming() {
+        synchronized(streamLock) {
+            contentSmoother.clear()
+            reasoningSmoother.clear()
+        }
+        streamDeferred = false
+        if (streaming != StreamingDisplay()) streaming = StreamingDisplay()
     }
 
     fun clearError() {

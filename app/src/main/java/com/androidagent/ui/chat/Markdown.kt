@@ -23,10 +23,13 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +75,7 @@ import dev.snipme.highlights.model.ColorHighlight
 import dev.snipme.highlights.model.SyntaxLanguage
 import dev.snipme.highlights.model.SyntaxThemes
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.intellij.markdown.flavours.gfm.GFMElementTypes
 import org.intellij.markdown.flavours.gfm.GFMTokenTypes
@@ -84,9 +88,14 @@ import org.intellij.markdown.flavours.gfm.GFMTokenTypes
 //   代码块 等宽 12.5sp / 行高 19sp，白底 + 灰描边 + 语法高亮（浅色主题）
 //   行内代码用 accent cyan；分隔线用边框色；表格等宽紧凑尺寸
 
+/** 流式长正文渲染节流阈值：达到该字数后按 120ms 节奏重解析 Markdown（对齐 kelivo-agent） */
+private const val STREAM_RENDER_DEBOUNCE_CHARS = 8000
+private const val STREAM_RENDER_DEBOUNCE_MS = 120L
+
 @Composable
-internal fun MarkdownBody(content: String, fillWidth: Boolean = true) {
-    val media = remember(content) { MediaParser.parse(content) }
+internal fun MarkdownBody(content: String, fillWidth: Boolean = true, streaming: Boolean = false) {
+    val renderText = rememberStreamingRenderText(content, streaming)
+    val media = remember(renderText) { MediaParser.parse(renderText) }
     val components = remember {
         markdownComponents(
             codeFence = { model -> ChatCodeBlock(model, fence = true) },
@@ -134,6 +143,30 @@ internal fun MarkdownBody(content: String, fillWidth: Boolean = true) {
             AudioAttachmentPlayer(source = item.source, label = item.label)
         }
     }
+}
+
+/**
+ * 流式正文渲染节流（对齐 kelivo `MarkdownWithCodeHighlight`）：
+ * 短文本/非流式立即跟随；streaming 且 ≥ 8000 字时每 120ms 才把最新文本交给 Markdown 重解析，
+ * 避免长回复每拍全量重排导致掉帧。定时循环只在节流态启动，不随每个 delta 重置。
+ */
+@Composable
+private fun rememberStreamingRenderText(text: String, streaming: Boolean): String {
+    val latest by rememberUpdatedState(text)
+    val throttled = streaming && text.length >= STREAM_RENDER_DEBOUNCE_CHARS
+    var rendered by remember { mutableStateOf(text) }
+    // 非节流态：同步记录最新文本（进入节流时的起点），并直接返回最新
+    SideEffect { if (!throttled) rendered = latest }
+    LaunchedEffect(throttled) {
+        if (!throttled) return@LaunchedEffect
+        rendered = latest
+        while (isActive) {
+            delay(STREAM_RENDER_DEBOUNCE_MS)
+            val cur = latest
+            if (rendered != cur) rendered = cur
+        }
+    }
+    return if (throttled) rendered else latest
 }
 
 /** 正文/列表 15sp·行高 23sp；代码等宽 12.5/19；标题左对齐加粗、层级收窄 */

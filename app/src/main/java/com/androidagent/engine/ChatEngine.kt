@@ -52,7 +52,8 @@ class ChatEngine(private val context: Context) {
     private val bgMutex = Mutex()
 
     private fun runBg(block: suspend () -> Unit) {
-        bgScope.launch { bgMutex.withLock { block() } }
+        // 后台协程未捕获异常会走默认 handler 直接杀进程，这里吞掉（失败静默）
+        bgScope.launch { runCatching { bgMutex.withLock { block() } } }
     }
 
     data class ChatResult(
