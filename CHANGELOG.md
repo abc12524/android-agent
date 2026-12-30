@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 设置页 UI 终端化：与主界面/侧边栏统一为浅色终端风格（等宽字体、LocalTerminalPalette 配色、1dp 细描边面板、终端顶栏/表单/开关/按钮/标签/弹窗），设置项与自动保存逻辑不变
 - 流式输出优化（解决「刷新一大段 / 停顿很久」）：
   - `ChatViewModel.sendMessage` 重新启用流式引擎 `engine.sendMessageStream`（此前为「休眠代码」，
     实际走非流式 `engine.sendMessage`，整段回复才一次性出现）
