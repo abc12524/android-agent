@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 修复工具调用轮报 `JsonNull`（`UnsupportedOperationException: JsonNull`）：非流式 `chat()` 响应解析
+  改为空值安全取值（`optStr` / `optInt` / `optObj` / `optArr`），工具调用轮的 assistant 消息里
+  `content: null`、`reasoning_content: null`、`function` 缺字段等不再因 `.asString` 崩溃；
+  `listModels` / 上传文件 / 流式 chunk / 余额查询同步加固
 - 修复缓存命中统计：usage 解析统一为 `parseUsage`，兼容原生 `prompt_cache_hit_tokens` /
   `prompt_cache_miss_tokens` 与 OpenAI 标准 `prompt_tokens_details.cached_tokens`
   （miss = prompt - cached）；会话累计取「会话总计」与「消息累加」的较大值，修复命中/未命中恒为 0

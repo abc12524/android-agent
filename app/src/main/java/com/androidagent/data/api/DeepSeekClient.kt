@@ -22,6 +22,18 @@ import java.util.concurrent.TimeUnit
  * DeepSeek API 客户端
  * 支持 Chat Completion + Function Calling
  */
+private fun com.google.gson.JsonObject.optStr(key: String): String? =
+    get(key)?.takeIf { it.isJsonPrimitive }?.asString
+
+private fun com.google.gson.JsonObject.optInt(key: String): Int? =
+    get(key)?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asInt }.getOrNull() }
+
+private fun com.google.gson.JsonObject.optObj(key: String): com.google.gson.JsonObject? =
+    get(key)?.takeIf { it.isJsonObject }?.asJsonObject
+
+private fun com.google.gson.JsonObject.optArr(key: String): com.google.gson.JsonArray? =
+    get(key)?.takeIf { it.isJsonArray }?.asJsonArray
+
 class DeepSeekClient {
 
     private val gson = Gson()
@@ -135,8 +147,8 @@ class DeepSeekClient {
             }
 
             val json = JsonParser.parseString(responseBody).asJsonObject
-            val models = json.getAsJsonArray("data")?.mapNotNull { el ->
-                el.asJsonObject.get("id")?.asString
+            val models = json.optArr("data")?.mapNotNull { el ->
+                el.takeIf { it.isJsonObject }?.asJsonObject?.optStr("id")
             } ?: emptyList()
             Result.success(models)
         } catch (e: Exception) {
@@ -198,12 +210,11 @@ class DeepSeekClient {
 
     private fun parseFileObject(json: com.google.gson.JsonObject, fallbackName: String): UploadFileResult {
         return UploadFileResult(
-            id = json.get("id")?.asString ?: "",
-            filename = json.get("filename")?.asString ?: fallbackName,
-            bytes = json.get("bytes")?.asLong ?: 0L,
-            purpose = json.get("purpose")?.asString ?: "",
-            expiresAt = if (json.get("expires_at")?.isJsonNull != false) null
-                else json.get("expires_at")?.asLong
+            id = json.optStr("id") ?: "",
+            filename = json.optStr("filename") ?: fallbackName,
+            bytes = json.get("bytes")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asLong }.getOrNull() } ?: 0L,
+            purpose = json.optStr("purpose") ?: "",
+            expiresAt = json.get("expires_at")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asLong }.getOrNull() }
         )
     }
 
@@ -248,34 +259,38 @@ class DeepSeekClient {
 
             val json = JsonParser.parseString(responseBody).asJsonObject
 
-            val choices = json.getAsJsonArray("choices")?.map { choiceObj ->
-                val obj = choiceObj.asJsonObject
-                val msg = obj.getAsJsonObject("message")
-                val finishReason = obj.get("finish_reason")?.asString
-                val choiceIndex = obj.get("index")?.asInt ?: 0
+            // 注意：所有字段都用空值安全取值——工具调用轮的 assistant 消息常见
+            // "content": null / "reasoning_content": null，直接 asString 会抛 JsonNull。
+            val choices = json.optArr("choices")?.mapNotNull { choiceEl ->
+                val obj = choiceEl.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
+                val msg = obj.optObj("message") ?: return@mapNotNull null
+                val finishReason = obj.optStr("finish_reason")
+                val choiceIndex = obj.optInt("index") ?: 0
 
                 // 解析 tool_calls
-                val toolCalls = msg.getAsJsonArray("tool_calls")?.map { tc ->
-                    val tcObj = tc.asJsonObject
+                val toolCalls = msg.optArr("tool_calls")?.mapNotNull { tc ->
+                    val tcObj = tc.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
+                    val fn = tcObj.optObj("function") ?: return@mapNotNull null
+                    val fnName = fn.optStr("name") ?: return@mapNotNull null
                     ToolCall(
-                        id = tcObj.get("id").asString,
-                        type = tcObj.get("type")?.asString ?: "function",
+                        id = tcObj.optStr("id") ?: "",
+                        type = tcObj.optStr("type") ?: "function",
                         function = ToolFunction(
-                            name = tcObj.getAsJsonObject("function").get("name").asString,
-                            arguments = tcObj.getAsJsonObject("function").get("arguments").asString
+                            name = fnName,
+                            arguments = fn.optStr("arguments") ?: ""
                         )
                     )
                 }
 
                 // 提取 reasoning_content
-                val reasoning = msg.get("reasoning_content")?.asString
+                val reasoning = msg.optStr("reasoning_content")
 
                 Choice(
                     index = choiceIndex,
                     message = ChatMessage(
-                        role = msg.get("role").asString,
+                        role = msg.optStr("role") ?: "assistant",
                         content = if (msg.get("content")?.isJsonArray == true)
-                            "" else msg.get("content")?.asString ?: "",
+                            "" else msg.optStr("content") ?: "",
                         toolCalls = toolCalls,
                         name = reasoning
                     ),
@@ -283,7 +298,7 @@ class DeepSeekClient {
                 )
             }?.toList() ?: emptyList()
 
-            val usage = json.getAsJsonObject("usage")?.let { parseUsage(it) }
+            val usage = json.optObj("usage")?.let { parseUsage(it) }
 
             Result.success(ChatResponse(choices = choices, usage = usage))
 
@@ -361,10 +376,10 @@ class DeepSeekClient {
 
                 try {
                     val json = JsonParser.parseString(data).asJsonObject
-                    val choices = json.getAsJsonArray("choices")
+                    val choices = json.optArr("choices")
                     if (choices == null || choices.size() == 0) {
                         // usage 可能在最后一个非 choices 块中
-                        val usageObj = json.getAsJsonObject("usage")
+                        val usageObj = json.optObj("usage")
                         if (usageObj != null) {
                             finalUsage = parseUsage(usageObj)
                         }
@@ -373,9 +388,9 @@ class DeepSeekClient {
 
                     for (choiceEl in choices) {
                         val choice = choiceEl.asJsonObject
-                        val delta = choice.getAsJsonObject("delta") ?: continue
-                        val finishReason = choice.get("finish_reason")?.asString
-                        val index = choice.get("index")?.asInt ?: 0
+                        val delta = choice.optObj("delta") ?: continue
+                        val finishReason = choice.optStr("finish_reason")
+                        val index = choice.optInt("index") ?: 0
 
                         // reasoning_content
                         if (delta.has("reasoning_content") && !delta.get("reasoning_content").isJsonNull) {
@@ -393,10 +408,10 @@ class DeepSeekClient {
 
                         // tool_calls delta
                         if (delta.has("tool_calls") && !delta.get("tool_calls").isJsonNull) {
-                            val tcArr = delta.getAsJsonArray("tool_calls")
+                            val tcArr = delta.optArr("tool_calls") ?: continue
                             for (tcEl in tcArr) {
-                                val tcObj = tcEl.asJsonObject
-                                val tcIndex = tcObj.get("index")?.asInt ?: 0
+                                val tcObj = tcEl.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                                val tcIndex = tcObj.optInt("index") ?: 0
                                 val tcData = currentToolCalls.getOrPut(tcIndex) { mutableMapOf() }
 
                                 if (tcObj.has("id") && !tcObj.get("id").isJsonNull) {
@@ -405,7 +420,7 @@ class DeepSeekClient {
                                 if (tcObj.has("type") && !tcObj.get("type").isJsonNull) {
                                     tcData["type"] = tcObj.get("type").asString
                                 }
-                                val func = tcObj.getAsJsonObject("function")
+                                val func = tcObj.optObj("function")
                                 if (func != null) {
                                     if (func.has("name") && !func.get("name").isJsonNull) {
                                         val existing = tcData.getOrPut("name") { "" } as String
@@ -449,7 +464,7 @@ class DeepSeekClient {
                     }
 
                     // 尝试解析 usage（可能在 choices 之后的行）
-                    val usageObj = json.getAsJsonObject("usage")
+                    val usageObj = json.optObj("usage")
                     if (usageObj != null) {
                         finalUsage = parseUsage(usageObj)
                     }
@@ -498,7 +513,7 @@ class DeepSeekClient {
      */
     private fun parseUsage(usageObj: com.google.gson.JsonObject): Usage {
         fun intOrNull(key: String): Int? = usageObj.get(key)
-            ?.takeIf { !it.isJsonNull }
+            ?.takeIf { it.isJsonPrimitive }
             ?.let { runCatching { it.asInt }.getOrNull() }
 
         val prompt = intOrNull("prompt_tokens") ?: 0
@@ -511,7 +526,7 @@ class DeepSeekClient {
             ?.takeIf { it.isJsonObject }
             ?.asJsonObject
             ?.get("cached_tokens")
-            ?.takeIf { !it.isJsonNull }
+            ?.takeIf { it.isJsonPrimitive }
             ?.let { runCatching { it.asInt }.getOrNull() }
 
         // 原生字段存在且有值时优先；缺失或全 0 而 details 有缓存数时回退 OpenAI 口径
@@ -571,9 +586,9 @@ class DeepSeekClient {
             }
 
             val json = JsonParser.parseString(body).asJsonObject
-            val isAvailable = json.get("is_available")?.asBoolean ?: false
-            val balanceInfos = json.getAsJsonArray("balance_infos")
-            val totalBalance = balanceInfos?.firstOrNull()?.asJsonObject?.get("total_balance")?.asString ?: "?"
+            val isAvailable = json.get("is_available")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asBoolean }.getOrNull() } ?: false
+            val balanceInfos = json.optArr("balance_infos")
+            val totalBalance = balanceInfos?.firstOrNull()?.takeIf { it.isJsonObject }?.asJsonObject?.optStr("total_balance") ?: "?"
 
             Result.success("¥${totalBalance}")
         } catch (e: Exception) {
