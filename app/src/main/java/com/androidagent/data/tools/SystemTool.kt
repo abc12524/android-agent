@@ -42,10 +42,7 @@ class SystemTool : Tool {
                 val cmd = p["command"] as? String ?: return """{"error": "缺少 command 参数"}"""
                 shell.execute(mapOf("command" to cmd))
             }
-            "python" -> {
-                val mode = p["mode"] as? String ?: return """{"error": "缺少 mode 参数"}"""
-                python.execute(p + mapOf("action" to mode))
-            }
+            "python" -> python.execute(p)   // mode 缺省与别名兼容由 PythonTool 内部处理，schema/usage 保持不变
             "ssh" -> ssh.execute(p)
             else -> """{"error": "未知子工具: $action"}"""
         }

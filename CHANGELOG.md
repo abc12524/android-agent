@@ -26,6 +26,9 @@
   - `MessageDao` 消息排序加 `id` 兜底（`ORDER BY timestamp ASC, id ASC`），同毫秒写入顺序不再抖动
   - 硬水位裁剪超长工具结果后同步回写 DB（`updateToolResultContent`），避免下一轮重建未裁剪历史导致前缀抖动
   - 思考熔断提示「请不要过度思考」改为落库 `inject_user` 重放，不再在下一轮历史里消失
+- `system_tool.python` 内部兼容（工具 schema/usage 不变）：`mode` 缺省默认 `code`；
+  `cmd` / `command` / `exec` / `execute` / `run` / `eval` / `python` / `py` 等别名同样按 `code` 执行；
+  `code` 参数缺失时兼容 `cmd` / `command` / `source` / `content`；带 code 类参数的未知 mode 也按 `code` 执行
 
 - 去除深色主题：应用固定浅色终端配色（移除深色色板与系统明暗切换），状态栏图标恒为深色
 - 恢复用户消息气泡：右对齐、自适应宽度浅蓝底圆角气泡（#E8EEFC），图片与 Markdown 文本内嵌
