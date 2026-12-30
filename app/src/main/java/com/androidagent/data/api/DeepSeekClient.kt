@@ -53,7 +53,10 @@ class DeepSeekClient {
         val toolCallId: String? = null,
         @SerializedName("tool_calls")
         val toolCalls: List<ToolCall>? = null,
-        val name: String? = null
+        val name: String? = null,
+        // 仅本地使用：非流式响应解析出的思维链。@Transient 保证不进入请求 JSON，
+        // 否则回传后会与从 DB 重建的历史（无该字段）不一致，破坏前缀缓存。
+        @Transient val reasoningContent: String? = null
     )
 
     /**
@@ -292,7 +295,7 @@ class DeepSeekClient {
                         content = if (msg.get("content")?.isJsonArray == true)
                             "" else msg.optStr("content") ?: "",
                         toolCalls = toolCalls,
-                        name = reasoning
+                        reasoningContent = reasoning
                     ),
                     finishReason = finishReason
                 )

@@ -7,10 +7,12 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface MessageDao {
 
-    @Query("SELECT * FROM messages WHERE sessionId = :sessionId ORDER BY timestamp ASC")
+    // 加 id 兜底排序：同一毫秒写入的多条消息（如 user 与紧随的 inject）不能依赖未定义的 tie 顺序，
+    // 否则跨轮重建的历史顺序可能和发送时不一致，直接打断前缀缓存。
+    @Query("SELECT * FROM messages WHERE sessionId = :sessionId ORDER BY timestamp ASC, id ASC")
     fun getMessagesBySession(sessionId: String): Flow<List<Message>>
 
-    @Query("SELECT * FROM messages WHERE sessionId = :sessionId ORDER BY timestamp ASC")
+    @Query("SELECT * FROM messages WHERE sessionId = :sessionId ORDER BY timestamp ASC, id ASC")
     suspend fun getMessagesBySessionSync(sessionId: String): List<Message>
 
     /** 只取 id 大于指定消息后的历史（会话固定摘要后用于跳过旧消息）。 */
@@ -19,6 +21,10 @@ interface MessageDao {
 
     @Query("SELECT * FROM messages WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): Message?
+
+    /** 硬水位裁剪后回写截断后的工具结果正文，保持 DB 历史与已发送前缀一致。 */
+    @Query("UPDATE messages SET content = :content WHERE sessionId = :sessionId AND role = 'tool' AND toolCallId = :toolCallId")
+    suspend fun updateToolResultContent(sessionId: String, toolCallId: String, content: String)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(message: Message): Long

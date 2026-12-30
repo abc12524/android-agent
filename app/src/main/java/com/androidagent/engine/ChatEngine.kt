@@ -31,6 +31,8 @@ class ChatEngine(private val context: Context) {
         const val SYSTEM_PROMPT =
             "你是运行在android-agent应用上的AI助手，可读写应用空间为:/data/user/0/com.androidagent/files/，使用中文回答用户问题。" +
                 "需要用户做选择或补充信息时调用 ask_user（不要只在正文里提问）；todo 与摘要用 work_state 维护；上下文过长时调用 compress_context。"
+        /** 思考熔断提示：落库为 inject_user 重放，保证跨轮历史一致（不破坏前缀缓存）。 */
+        const val THINKING_BREAKER_HINT = "请不要过度思考"
         private const val TAG = "ChatEngine"
     }
 
@@ -167,7 +169,7 @@ class ChatEngine(private val context: Context) {
                 }
 
                 // 保存 assistant 消息
-                val reasoning = assistantMsg.name
+                val reasoning = assistantMsg.reasoningContent
                 val toolCallsJson = if (assistantMsg.toolCalls != null) {
                     gson.toJson(assistantMsg.toolCalls)
                 } else null
@@ -186,7 +188,10 @@ class ChatEngine(private val context: Context) {
                 insertedIds.add(msgId)
                 allNewMessages.add(assistantEntity.copy(id = msgId))
 
-                messages.add(assistantMsg)
+                // 回写上下文的消息必须与下一轮从 DB 重建的 toApiMessage() 完全一致（不带 reasoning/name），
+                // 否则每轮首个 assistant 消息处前缀断裂，缓存命中被压到上轮开场之前。
+                val apiAssistantMsg = assistantMsg.copy(name = null, reasoningContent = null)
+                messages.add(apiAssistantMsg)
 
                 // 本轮是否触发思考熔断（仅触发一次，不因无限轮次重复触发）
                 val overthinking = thinkingTimeoutMs > 0 && !thinkingBreakerFired &&
@@ -194,11 +199,14 @@ class ChatEngine(private val context: Context) {
 
                 val toolCalls = assistantMsg.toolCalls
                 if (toolCalls.isNullOrEmpty() || finishReason == "stop") {
-                    captureRound(sessionId, listOf(assistantMsg))
+                    captureRound(sessionId, listOf(apiAssistantMsg))
                     if (overthinking && ToolRoundPolicy.canRetryAfterThinking(maxRounds, round)) {
-                        // 思考超时：注入提示（不入库）后再来一轮，让模型直接作答
+                        // 思考超时：注入提示（落库重放，保持历史跨轮一致）后再来一轮，让模型直接作答
                         thinkingBreakerFired = true
-                        messages.add(DeepSeekClient.ChatMessage(role = "user", content = "请不要过度思考"))
+                        persistInjected(
+                            sessionId, THINKING_BREAKER_HINT,
+                            messages, insertedIds, allNewMessages
+                        )
                         round++
                         continue
                     }
@@ -208,7 +216,7 @@ class ChatEngine(private val context: Context) {
                 }
 
                 // 执行工具调用
-                val roundMessages = mutableListOf<DeepSeekClient.ChatMessage>(assistantMsg)
+                val roundMessages = mutableListOf<DeepSeekClient.ChatMessage>(apiAssistantMsg)
                 for (tc in toolCalls) {
                     val toolName = tc.function.name
                     val toolArgs = tc.function.arguments
@@ -254,10 +262,13 @@ class ChatEngine(private val context: Context) {
                     )
                 }
 
-                // 思考熔断：本轮思考超时 → 在工具结果之后注入提示（不入库），下一轮直接作答
+                // 思考熔断：本轮思考超时 → 在工具结果之后注入提示（落库重放），下一轮直接作答
                 if (overthinking) {
                     thinkingBreakerFired = true
-                    messages.add(DeepSeekClient.ChatMessage(role = "user", content = "请不要过度思考"))
+                    persistInjected(
+                        sessionId, THINKING_BREAKER_HINT,
+                        messages, insertedIds, allNewMessages
+                    )
                 }
                 round++
             }
@@ -445,9 +456,12 @@ class ChatEngine(private val context: Context) {
                 if (toolCalls.isNullOrEmpty() || de.finishReason == "stop") {
                     captureRound(sessionId, listOf(assistantApiMsg))
                     if (overthinking && ToolRoundPolicy.canRetryAfterThinking(maxRounds, round)) {
-                        // 思考超时：注入提示（不入库）后再来一轮，让模型直接作答
+                        // 思考超时：注入提示（落库重放，保持历史跨轮一致）后再来一轮，让模型直接作答
                         thinkingBreakerFired = true
-                        messages.add(DeepSeekClient.ChatMessage(role = "user", content = "请不要过度思考"))
+                        persistInjected(
+                            sessionId, THINKING_BREAKER_HINT,
+                            messages, insertedIds, allNewMessages
+                        )
                         round++
                         continue
                     }
@@ -501,10 +515,13 @@ class ChatEngine(private val context: Context) {
                     )
                 }
 
-                // 思考熔断：本轮思考超时 → 在工具结果之后注入提示（不入库），下一轮直接作答
+                // 思考熔断：本轮思考超时 → 在工具结果之后注入提示（落库重放），下一轮直接作答
                 if (overthinking) {
                     thinkingBreakerFired = true
-                    messages.add(DeepSeekClient.ChatMessage(role = "user", content = "请不要过度思考"))
+                    persistInjected(
+                        sessionId, THINKING_BREAKER_HINT,
+                        messages, insertedIds, allNewMessages
+                    )
                 }
                 round++
             }
@@ -614,7 +631,7 @@ class ChatEngine(private val context: Context) {
      * 工具边界统一处理（两条对话路径共用）：
      *  1) 模型调用 compress_context 成功 → 立即用摘要重建内存 messages，重置提醒/兜底状态；
      *  2) 否则附加最新 todo 快照块（落库+追加）；
-     *  3) 硬水位：先裁剪超长工具结果（不写 DB）；仍超水位则注入 <context_hard_watermark> 指令；
+     *  3) 硬水位：先裁剪超长工具结果（同时回写 DB，保持跨轮前缀一致）；仍超水位则注入 <context_hard_watermark> 指令；
      *     已提醒仍未配合时由本地确定性摘要兜底（最多 1 次）并告警；
      *  4) 软水位：达到阈值且比上次提醒再涨 repeatStep 时注入 <context_budget> 提醒。
      * 返回是否发生了压缩（调用方需重置当前 usage 基线）。
@@ -659,12 +676,34 @@ class ChatEngine(private val context: Context) {
                 usage.promptTokens, usage.completionTokens, 0, limit
             )
             if (ContextCompression.hardDue(snap, hardPercent, auto)) {
+                val keepChars = AppPreferences.contextKeepToolChars
+                val keepTailChars = AppPreferences.contextKeepToolTailChars
+                // 裁剪前记录可裁剪的超长工具结果（按 toolCallId），裁剪后把变化的正文回写 DB：
+                // 否则下一轮从 DB 重建的历史又是未裁剪版，前缀在首个被裁剪工具结果处反复失效（抖动）。
+                val before = mutableMapOf<String, String>()
+                for (m in messages) {
+                    if (m.role != "tool") continue
+                    val tcid = m.toolCallId?.takeIf { it.isNotBlank() } ?: continue
+                    val text = ContextCompression.contentText(m.content)
+                    if (text.length > keepChars && !ContextCompression.isProtectedToolResult(m)) {
+                        before[tcid] = text
+                    }
+                }
                 val changed = ContextCompression.pruneToolResults(
                     messages,
-                    AppPreferences.contextKeepToolChars,
-                    AppPreferences.contextKeepToolTailChars
+                    keepChars,
+                    keepTailChars
                 )
                 if (changed > 0) {
+                    for (m in messages) {
+                        if (m.role != "tool") continue
+                        val tcid = m.toolCallId?.takeIf { it.isNotBlank() } ?: continue
+                        val old = before[tcid] ?: continue
+                        val now = ContextCompression.contentText(m.content)
+                        if (now.length < old.length) {
+                            db.messageDao().updateToolResultContent(sessionId, tcid, now)
+                        }
+                    }
                     val est = ContextCompression.contextSnapshot(
                         extraTokens = ContextCompression.estimateMessagesTokens(messages),
                         limit = limit
@@ -1092,10 +1131,19 @@ class ChatEngine(private val context: Context) {
                 role = "user",
                 content = content
             )
-            else -> DeepSeekClient.ChatMessage(
-                role = role,
-                content = content
-            )
+            else -> {
+                val fileId = imageFileId
+                if (role == "user" && !fileId.isNullOrBlank()) {
+                    // 带图用户消息按首轮发送的 parts 结构还原（text + file），
+                    // 否则下一轮退化成纯文本：图片丢失且前缀从这条消息起断裂
+                    val parts = mutableListOf<Map<String, String>>()
+                    if (content.isNotBlank()) parts.add(mapOf("type" to "text", "text" to content))
+                    parts.add(mapOf("type" to "file", "file_id" to fileId))
+                    DeepSeekClient.ChatMessage(role = role, content = parts)
+                } else {
+                    DeepSeekClient.ChatMessage(role = role, content = content)
+                }
+            }
         }
     }
 

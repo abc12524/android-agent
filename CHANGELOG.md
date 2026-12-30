@@ -18,6 +18,14 @@
 - 输入区发送键常驻（不可用时置灰，避免布局跳动），放大 `+`/发送/详情/展开/取消等点击热区；
   抽屉收起时不再组合内容，底部设置入口加分隔线；代码块/表格圆角统一到 AppRadii，diff 加描边
 - 修复固定浅色主题下导航栏图标未强制深色（系统深色模式时图标发白不可见）
+- 修复多轮对话前缀缓存命中率低（<50%）：
+  - 非流式 `chat()` 不再把 `reasoning_content` 塞进 `ChatMessage.name` 回传，改为仅本地字段
+    `@Transient reasoningContent`；回写上下文的 assistant 消息与从 DB 重建的 `toApiMessage()`
+    完全一致，不再每轮在上一轮首条 assistant 处断前缀（同时不再把思维链当 `name` 重复发送）
+  - 带图用户消息重建历史时按 `imageFileId` 还原 text + file parts，不再退化成纯文本
+  - `MessageDao` 消息排序加 `id` 兜底（`ORDER BY timestamp ASC, id ASC`），同毫秒写入顺序不再抖动
+  - 硬水位裁剪超长工具结果后同步回写 DB（`updateToolResultContent`），避免下一轮重建未裁剪历史导致前缀抖动
+  - 思考熔断提示「请不要过度思考」改为落库 `inject_user` 重放，不再在下一轮历史里消失
 
 - 去除深色主题：应用固定浅色终端配色（移除深色色板与系统明暗切换），状态栏图标恒为深色
 - 恢复用户消息气泡：右对齐、自适应宽度浅蓝底圆角气泡（#E8EEFC），图片与 Markdown 文本内嵌
