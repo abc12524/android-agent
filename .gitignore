@@ -8,3 +8,4 @@ local.properties
 .kotlin/
 __pycache__/
 *.pyc
+AGENT.md
