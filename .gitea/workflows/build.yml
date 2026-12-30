@@ -41,9 +41,22 @@ jobs:
         run: |
           set -euo pipefail
           git config --global --add safe.directory '*'
+          URL="${GITEA_URL}/${GITHUB_REPOSITORY}.git"
           REF="${{ github.event.inputs.ref }}"
-          [ -n "$REF" ] || REF="main"
-          git clone --depth 1 --branch "$REF" "${GITEA_URL}/${GITHUB_REPOSITORY}.git" .
+          [ -n "$REF" ] || REF="${GITHUB_REF_NAME:-main}"
+          # 兼容完整引用（refs/heads/main、refs/tags/v1.1.1）与短名（main、v1.1.1）
+          REF="${REF#refs/heads/}"
+          REF="${REF#refs/tags/}"
+          echo "构建引用: ${REF}"
+          if git ls-remote --exit-code --heads "$URL" "$REF" >/dev/null 2>&1; then
+            git clone --depth 1 --branch "$REF" "$URL" .
+          else
+            # 非分支（tag / commit SHA）走 fetch + checkout FETCH_HEAD
+            git init -q .
+            git remote add origin "$URL"
+            git fetch --depth 1 origin "$REF"
+            git checkout -q FETCH_HEAD
+          fi
           git log -1 --oneline
 
       - name: 🇨🇳 切换 Gradle 发行包到腾讯镜像
