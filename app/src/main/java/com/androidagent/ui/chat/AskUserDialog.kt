@@ -138,7 +138,7 @@ fun AskUserDialog(prompt: AskPrompt) {
                                             .clip(AppRadii.terminalSmall)
                                             .border(1.dp, p.border, AppRadii.terminalSmall)
                                             .clickable { customExpanded = true }
-                                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                                            .padding(horizontal = 10.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
@@ -192,7 +192,7 @@ fun AskUserDialog(prompt: AskPrompt) {
                                                 Text(
                                                     "输入自定义内容…",
                                                     fontSize = 14.sp,
-                                                    color = p.faint
+                                                    color = p.muted
                                                 )
                                             }
                                         }
@@ -239,7 +239,7 @@ fun AskUserDialog(prompt: AskPrompt) {
                                     .clip(AppRadii.terminalSmall)
                                     .border(1.dp, p.border, AppRadii.terminalSmall)
                                     .clickable { AskUserBridge.cancel() }
-                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                                    .padding(horizontal = 18.dp, vertical = 11.dp)
                             )
                         }
                     }
@@ -264,14 +264,20 @@ private fun AskOptionRow(
         Modifier
             .fillMaxWidth()
             .clip(AppRadii.terminalSmall)
-            .background(if (pressed) p.hover else p.elevated)
+            .background(
+                when {
+                    pressed -> p.hover
+                    isDefault -> p.accent.copy(alpha = 0.05f)
+                    else -> p.elevated
+                }
+            )
             .border(
                 1.dp,
-                if (isDefault) p.accent.copy(alpha = 0.5f) else p.border,
+                if (isDefault) p.accent.copy(alpha = 0.55f) else p.border,
                 AppRadii.terminalSmall
             )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 9.dp),
+            .padding(horizontal = 10.dp, vertical = 11.dp),
         verticalAlignment = Alignment.Top
     ) {
         Text(

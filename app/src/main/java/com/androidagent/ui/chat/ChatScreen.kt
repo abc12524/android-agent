@@ -166,58 +166,66 @@ fun ChatScreen(
         Scaffold(
             containerColor = palette.background,
             topBar = {
-                // 终端顶栏：☰ 抽屉 · 会话标题（等宽）· 状态 pill · ＋ 新对话
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .height(56.dp)
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
+                // 终端顶栏：☰ 抽屉 · 会话标题（等宽）· 状态 pill · ＋ 新对话；底部 1dp 细线与消息区隔开
+                Column(Modifier.fillMaxWidth().background(palette.background)) {
+                    Row(
                         Modifier
-                            .size(40.dp)
-                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                                keyboard?.hide()
-                                drawerOpen = true
-                                haptics(HapticsType.Light)
-                            },
-                        contentAlignment = Alignment.Center,
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .height(56.dp)
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TwoLineMenuIcon(tint = palette.text)
-                    }
+                        Box(
+                            Modifier
+                                .size(44.dp)
+                                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                    keyboard?.hide()
+                                    drawerOpen = true
+                                    haptics(HapticsType.Light)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TwoLineMenuIcon(tint = palette.text)
+                        }
 
-                    Text(
-                        if (state.messages.isNotEmpty()) state.sessionTitle else "android-agent",
-                        fontSize = 14.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = if (state.messages.isNotEmpty()) palette.text else palette.muted,
-                        modifier = Modifier.weight(1f).padding(start = 8.dp, end = 8.dp),
-                    )
-
-                    StatusPill(generating = state.isLoading)
-                    Spacer(Modifier.width(2.dp))
-
-                    Box(
-                        Modifier
-                            .size(40.dp)
-                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                                viewModel.startNewSession()
-                                haptics(HapticsType.Light)
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Outlined.Add,
-                            contentDescription = "新对话",
-                            modifier = Modifier.size(24.dp),
-                            tint = palette.text,
+                        Text(
+                            if (state.messages.isNotEmpty()) state.sessionTitle else "android-agent",
+                            fontSize = 14.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = if (state.messages.isNotEmpty()) palette.text else palette.muted,
+                            modifier = Modifier.weight(1f).padding(start = 4.dp, end = 8.dp),
                         )
+
+                        StatusPill(generating = state.isLoading)
+                        Spacer(Modifier.width(2.dp))
+
+                        Box(
+                            Modifier
+                                .size(44.dp)
+                                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                    viewModel.startNewSession()
+                                    haptics(HapticsType.Light)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Outlined.Add,
+                                contentDescription = "新对话",
+                                modifier = Modifier.size(24.dp),
+                                tint = palette.text,
+                            )
+                        }
                     }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(palette.borderSoft),
+                    )
                 }
             },
             bottomBar = {
@@ -325,19 +333,19 @@ fun ChatScreen(
                                             "输入消息…",
                                             fontSize = 15.sp,
                                             lineHeight = 23.sp,
-                                            color = palette.faint,
+                                            color = palette.muted,
                                         )
                                     }
                                 }
                             }
 
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(4.dp))
 
-                            // 下行：左「+」选文件 · 右发送（有内容才出现，accent 圆形 ↑）
+                            // 下行：左「+」选文件 · 右发送（常驻，无内容/sending 时置灰，避免布局跳动）
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     Modifier
-                                        .size(32.dp)
+                                        .size(40.dp)
                                         .clip(CircleShape)
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
@@ -354,35 +362,32 @@ fun ChatScreen(
                                     )
                                 }
                                 Spacer(Modifier.weight(1f))
-                                if (inputText.isNotBlank() || pendingImagePath != null) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (canSend) palette.accent
-                                                else palette.accent.copy(alpha = 0.35f)
-                                            )
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
-                                                enabled = canSend,
-                                            ) {
-                                                viewModel.sendMessage(inputText.trim(), pendingImagePath)
-                                                inputText = ""
-                                                pendingImagePath = null
-                                                pendingImageName = null
-                                                haptics(HapticsType.Light)
-                                            },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            Icons.Default.ArrowUpward,
-                                            contentDescription = "发送",
-                                            modifier = Modifier.size(18.dp),
-                                            tint = palette.onAccent,
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (canSend) palette.accent else palette.hover
                                         )
-                                    }
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            enabled = canSend,
+                                        ) {
+                                            viewModel.sendMessage(inputText.trim(), pendingImagePath)
+                                            inputText = ""
+                                            pendingImagePath = null
+                                            pendingImageName = null
+                                            haptics(HapticsType.Light)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Default.ArrowUpward,
+                                        contentDescription = "发送",
+                                        modifier = Modifier.size(19.dp),
+                                        tint = if (canSend) palette.onAccent else palette.faint,
+                                    )
                                 }
                             }
                         }
@@ -422,7 +427,7 @@ fun ChatScreen(
                                 "输入问题开始对话",
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp,
-                                color = palette.faint,
+                                color = palette.muted,
                             )
                         }
                     }
@@ -507,12 +512,51 @@ fun ChatScreen(
                     }
                 }
 
-                // error
+                // 终端风格错误条：红描边 + 浅红底 + ⚠ 前缀，替代 Material 默认深色 Snackbar
                 if (state.error != null) {
-                    Snackbar(
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
-                        action = { TextButton(onClick = { viewModel.clearError() }) { Text("关闭") } }
-                    ) { Text(state.error) }
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        shape = AppRadii.terminal,
+                        color = palette.err.copy(alpha = 0.06f),
+                        border = BorderStroke(1.dp, palette.err.copy(alpha = 0.4f)),
+                    ) {
+                        Row(
+                            Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "⚠",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = palette.err,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                state.error.orEmpty(),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                color = palette.err,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "关闭",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                color = palette.err,
+                                modifier = Modifier
+                                    .clip(AppRadii.terminalSmall)
+                                    .clickable { viewModel.clearError() }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -526,11 +570,22 @@ fun ChatScreen(
 
 // ==================== 顶部状态 pill ====================
 
-/** 终端状态 pill：绿点「就绪」/ amber 点「生成中…」 */
+/** 终端状态 pill：绿点「就绪」/ amber 脉冲点「生成中…」 */
 @Composable
 private fun StatusPill(generating: Boolean) {
     val p = LocalTerminalPalette.current
     val dot = if (generating) p.warn else p.ok
+    // 生成中时状态点呼吸，静止态保持常亮
+    val pulse = if (generating) {
+        val transition = rememberInfiniteTransition(label = "statusPulse")
+        val alpha by transition.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.3f,
+            animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+            label = "statusDotAlpha",
+        )
+        alpha
+    } else 1f
     Row(
         Modifier
             .clip(CircleShape)
@@ -539,7 +594,7 @@ private fun StatusPill(generating: Boolean) {
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
+        Box(Modifier.size(6.dp).clip(CircleShape).background(dot.copy(alpha = pulse)))
         Spacer(Modifier.width(5.dp))
         Text(
             if (generating) "生成中…" else "就绪",
@@ -553,7 +608,11 @@ private fun StatusPill(generating: Boolean) {
 
 // ==================== 底部状态行（shell-tool-ui 状态栏的移动端映射） ====================
 
-/** 单行等宽 muted 状态：会话号 · 上下文水位 · ↑ 输入 ↓ 输出 · 缓存命中 */
+/**
+ * 单行等宽状态栏：会话号 · 上下文水位条+百分比 · ↑ 输入 ↓ 输出 · 缓存。
+ * 数值压缩为 k/M（精确值在文末用量卡里），窄屏不再整行被省略号截断；
+ * 左侧固定段（会话号 + 水位）与右侧可收缩段分开，右段不够宽时优先省略末尾缓存。
+ */
 @Composable
 private fun StatusLine(state: ChatUiState, modifier: Modifier = Modifier) {
     val p = LocalTerminalPalette.current
@@ -563,43 +622,97 @@ private fun StatusLine(state: ChatUiState, modifier: Modifier = Modifier) {
     val cacheTokens = usage?.promptCacheHitTokens ?: state.cacheHitTokens
     val used = state.contextUsed
     val limit = state.contextLimit
-    val pct = if (limit > 0 && used > 0) used.toFloat() / limit else null
-
-    val line = buildAnnotatedString {
-        if (state.sessionId.isNotBlank()) {
-            append("会话 ${state.sessionId.takeLast(8)} · ")
-        }
-        if (used > 0 && limit > 0) {
-            append("上下文 ${"%,d".format(used)} / ${"%,d".format(limit)} ")
-            val pctValue = pct ?: 0f
-            val pctColor = when {
-                pct == null -> p.muted
-                pctValue >= 0.9f -> p.err
-                pctValue >= 0.7f -> p.warn
-                else -> p.accent
-            }
-
-            withStyle(SpanStyle(color = pctColor)) {
-                append("(${"%.1f".format((pct ?: 0f) * 100)}%)")
-            }
-        } else {
-            append("上下文 —")
-        }
-        append(" · ↑ ${"%,d".format(inputTokens)} ↓ ${"%,d".format(outputTokens)}")
-        if (cacheTokens > 0) {
-            append(" · 缓存 ${"%,d".format(cacheTokens)}")
-        }
+    val pct = if (limit > 0 && used > 0) (used.toFloat() / limit).coerceIn(0f, 1f) else null
+    val pctColor = when {
+        pct == null -> p.muted
+        pct >= 0.9f -> p.err
+        pct >= 0.7f -> p.warn
+        else -> p.accent
     }
-    Text(
-        line,
-        fontFamily = FontFamily.Monospace,
-        fontSize = 11.sp,
-        lineHeight = 15.sp,
-        color = p.muted,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier.fillMaxWidth(),
-    )
+
+    Row(
+        modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (state.sessionId.isNotBlank()) {
+            Text(
+                "#${state.sessionId.takeLast(6)}",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.5.sp,
+                color = p.muted,
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(
+            "上下文",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.5.sp,
+            color = p.muted,
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(5.dp))
+        if (pct != null) {
+            // 上下文水位条：底槽 + 随水位变色（青 → 黄 → 红）的填充
+            Box(
+                Modifier
+                    .width(40.dp)
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(p.hover),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(pct.coerceAtLeast(0.04f))
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(pctColor),
+                )
+            }
+            Spacer(Modifier.width(5.dp))
+            Text(
+                "${"%.0f".format(pct * 100)}%",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.5.sp,
+                color = pctColor,
+                maxLines = 1,
+            )
+        } else {
+            Text(
+                "—",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.5.sp,
+                color = p.muted,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            buildString {
+                append("↑${compactNum(inputTokens)} ↓${compactNum(outputTokens)}")
+                if (cacheTokens > 0) append(" · 缓存${compactNum(cacheTokens)}")
+            },
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.5.sp,
+            color = p.muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/** token 数紧凑显示：1234 → 1.2k、128000 → 128k、1500000 → 1.5M */
+private fun compactNum(n: Int): String = when {
+    n >= 1_000_000 -> {
+        val v = n / 1_000_000.0
+        if (v % 1.0 == 0.0) "${v.toInt()}M" else "${"%.1f".format(v)}M"
+    }
+    n >= 1_000 -> {
+        val v = n / 1_000.0
+        if (v % 1.0 == 0.0) "${v.toInt()}k" else "${"%.1f".format(v)}k"
+    }
+    else -> n.toString()
 }
 
 // ==================== 待办面板（work_state todo） ====================
@@ -656,7 +769,7 @@ private fun TodoPanel(items: List<TodoItem>, modifier: Modifier = Modifier) {
                         "… 共 ${sorted.size} 项",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
-                        color = p.faint,
+                        color = p.muted,
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }
@@ -922,7 +1035,7 @@ private fun SessionDrawer(
                     "shell-tool · 终端",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.5.sp,
-                    color = p.faint,
+                    color = p.muted,
                 )
             }
         }
@@ -988,22 +1101,28 @@ private fun SessionDrawer(
                         "搜索会话…",
                         fontSize = 13.sp,
                         fontFamily = FontFamily.Monospace,
-                        color = p.faint,
+                        color = p.muted,
                     )
                 }
             }
             if (query.isNotEmpty()) {
-                Icon(
-                    Icons.Default.Close,
-                    contentDescription = "清空搜索",
-                    modifier = Modifier
-                        .size(16.dp)
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                         ) { query = "" },
-                    tint = p.muted,
-                )
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "清空搜索",
+                        modifier = Modifier.size(16.dp),
+                        tint = p.muted,
+                    )
+                }
             }
         }
 
@@ -1034,7 +1153,7 @@ private fun SessionDrawer(
                             label,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 4.dp),
+                                .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 4.dp),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp,
                             color = p.muted,
@@ -1052,6 +1171,13 @@ private fun SessionDrawer(
         }
 
         // ---- 底部设置入口 ----
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .height(1.dp)
+                .background(p.borderSoft),
+        )
         Row(
             Modifier
                 .fillMaxWidth()
@@ -1080,7 +1206,7 @@ private fun SessionDrawer(
                 "›",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 14.sp,
-                color = p.faint,
+                color = p.muted,
             )
         }
     }
@@ -1116,6 +1242,10 @@ private fun SwipeAwayDrawer(
     LaunchedEffect(open) {
         progress.animateTo(if (open) 1f else 0f, tween(280, easing = ease))
     }
+
+    // 关闭状态不组合抽屉内容：列表、搜索框不参与每帧布局。
+    // 用阈值派生状态避免随拖动进度每帧重组，只在真正露出/完全收起时切换。
+    val drawerVisible by remember { derivedStateOf { progress.value > 0.001f } }
 
     Box(
         Modifier
@@ -1189,13 +1319,15 @@ private fun SwipeAwayDrawer(
             },
     ) {
         // 下层：抽屉面板（80% 宽，关闭时整体移到屏幕左侧之外）
-        Box(
-            Modifier
-                .fillMaxHeight()
-                .fillMaxWidth(panelFraction)
-                .graphicsLayer { translationX = progress.value * panelWidthPx - panelWidthPx },
-        ) {
-            drawerContent()
+        if (drawerVisible) {
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(panelFraction)
+                    .graphicsLayer { translationX = progress.value * panelWidthPx - panelWidthPx },
+            ) {
+                drawerContent()
+            }
         }
 
         // 上层：主界面。右移 + 24dp 圆角 + 左侧投影，形成「压在抽屉上的卡片」
@@ -1256,12 +1388,13 @@ private fun SessionTile(session: ChatSession, active: Boolean, onClick: () -> Un
                 haptics(HapticsType.Light)
                 onClick()
             }
-            .padding(horizontal = 10.dp, vertical = 9.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
     ) {
         Text(
             title,
             fontSize = 13.sp,
             fontFamily = FontFamily.Monospace,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
             color = if (active) p.accent else p.text,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1471,7 +1604,8 @@ fun MessageBubble(msg: Message, suppressReasoning: Boolean = false) {
                                     bottomEnd = 6.dp,
                                 ),
                                 color = UserBubbleBg,
-                                shadowElevation = 1.dp,
+                                border = BorderStroke(1.dp, UserBubbleBorder),
+                                shadowElevation = 0.dp,
                             ) {
                                 Column(Modifier.padding(horizontal = 15.dp, vertical = 11.dp)) {
                                     if (userImage != null) {
@@ -1559,7 +1693,7 @@ private fun ReasoningCard(
                 .fillMaxWidth()
                 .clip(AppRadii.terminalSmall)
                 .clickable { expanded = !expanded }
-                .padding(vertical = 3.dp, horizontal = 2.dp),
+                .padding(vertical = 6.dp, horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(

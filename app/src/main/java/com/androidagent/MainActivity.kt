@@ -40,10 +40,12 @@ class MainActivity : ComponentActivity() {
         requestRuntimePermissions()
 
         setContent {
-            // 固定浅色主题：状态栏图标始终使用深色
+            // 固定浅色主题：状态栏与导航栏图标都强制深色（系统处于深色模式时也要覆盖 enableEdgeToEdge 的默认值）
             val view = LocalView.current
             SideEffect {
-                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = true
+                val insets = WindowCompat.getInsetsController(window, view)
+                insets.isAppearanceLightStatusBars = true
+                insets.isAppearanceLightNavigationBars = true
             }
 
             AndroidAgentTheme {

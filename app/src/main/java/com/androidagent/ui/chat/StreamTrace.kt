@@ -485,9 +485,10 @@ internal fun ThinkingTrace(
         // 思考折叠头：▸ 收起 / ▾ 展开，等宽灰字（对齐 ev_reasoning_header 的移动端形态）
         Row(
             Modifier
+                .fillMaxWidth()
                 .clip(AppRadii.terminalSmall)
                 .clickable { expanded = !expanded }
-                .padding(vertical = 4.dp, horizontal = 2.dp),
+                .padding(vertical = 8.dp, horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -600,11 +601,11 @@ private fun ToolBlock(step: TraceStep, showToolEdit: Boolean) {
                     "详情",
                     fontSize = 10.5.sp,
                     fontFamily = FontFamily.Monospace,
-                    color = p.faint,
+                    color = p.muted,
                     modifier = Modifier
                         .clip(AppRadii.terminalSmall)
                         .clickable { detail = true }
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                 )
                 Spacer(Modifier.width(4.dp))
                 ToolStatusBadge(step)
@@ -705,7 +706,8 @@ private fun ClippedBlock(
     lineHeight: androidx.compose.ui.unit.TextUnit = 18.sp,
 ) {
     val p = LocalTerminalPalette.current
-    var expanded by rememberSaveable(key = "expand-$stateKey") { mutableStateOf(false) }
+    // 以 stateKey 作为 inputs 走位置作用域（自定义 key 已废弃）；同一面板内参数/结果各自独立
+    var expanded by rememberSaveable(stateKey) { mutableStateOf(false) }
     val clipped = remember(text) { clipLines(text, 20) }
     val shown = if (expanded || !clipped.clipped) {
         text.replace("\r\n", "\n").replace('\r', '\n')
@@ -730,12 +732,13 @@ private fun ClippedBlock(
             hint,
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
-            color = p.muted,
+            color = p.accent,
             modifier = Modifier
-                .padding(top = 4.dp)
+                .fillMaxWidth()
+                .padding(top = 2.dp)
                 .clip(AppRadii.terminalSmall)
                 .clickable { expanded = !expanded }
-                .padding(horizontal = 4.dp, vertical = 2.dp),
+                .padding(horizontal = 4.dp, vertical = 7.dp),
         )
     }
 }
@@ -871,7 +874,12 @@ private fun ScriptDiffView(edit: ScriptEdit, fallbackBody: String) {
         } else {
             Spacer(Modifier.height(4.dp))
             SelectionContainer {
-                Column(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(AppRadii.terminalSmall)
+                        .border(1.dp, p.borderSoft, AppRadii.terminalSmall),
+                ) {
                     lines.take(if (full) lines.size else limit).forEach { line ->
                         DiffLine(line)
                     }

@@ -64,6 +64,7 @@ import com.mikepenz.markdown.model.markdownAlertColors
 import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.markdownPadding
 import com.mikepenz.markdown.model.rememberMarkdownState
+import com.androidagent.ui.theme.AppRadii
 import com.androidagent.ui.theme.LocalTerminalPalette
 import dev.snipme.highlights.Highlights
 import dev.snipme.highlights.model.BoldHighlight
@@ -80,7 +81,7 @@ import org.intellij.markdown.flavours.gfm.GFMTokenTypes
 // 终端 TUI 风格（对标 shell-tool 的 Rich 输出）：
 //   正文 15sp / 行高 23sp、段间距 8dp（紧凑但不挤）
 //   标题左对齐加粗（对齐 console.flatten_headings 的语义），不走居中大字
-//   代码块 等宽 12.5sp / 行高 19sp，底 #141414、描边 #232326（浅色白底 + 灰边）
+//   代码块 等宽 12.5sp / 行高 19sp，白底 + 灰描边 + 语法高亮（浅色主题）
 //   行内代码用 accent cyan；分隔线用边框色；表格等宽紧凑尺寸
 
 @Composable
@@ -171,7 +172,7 @@ private fun chatMarkdownTypography(): MarkdownTypography {
     )
 }
 
-/** 代码块底色 / 行内 chip 底色 / 分隔线颜色（终端深色 #141414 + #232326） */
+/** 代码块底色 / 行内 chip 底色 / 分隔线颜色（固定浅色：白底面板 + 灰描边） */
 @Composable
 private fun chatMarkdownColors(): MarkdownColors {
     val p = LocalTerminalPalette.current
@@ -218,7 +219,6 @@ private fun ChatCodeBlock(model: MarkdownComponentModel, fence: Boolean) {
 @Composable
 private fun CodeSurface(code: String, language: String?, style: TextStyle) {
     val p = LocalTerminalPalette.current
-    val dark = p.background.luminance() < 0.5f
     val bg = p.elevated
     val labelColor = p.muted
     val hairline = p.border
@@ -227,15 +227,15 @@ private fun CodeSurface(code: String, language: String?, style: TextStyle) {
     val scope = rememberCoroutineScope()
     var copied by remember { mutableStateOf(false) }
 
-    val highlighted = remember(code, language, dark) { highlightCode(code, language, dark) }
+    val highlighted = remember(code, language) { highlightCode(code, language, dark = false) }
     val label = language?.trim()?.takeIf { it.isNotBlank() } ?: "代码"
 
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(AppRadii.terminal)
             .background(bg)
-            .border(1.dp, p.border, RoundedCornerShape(8.dp)),
+            .border(1.dp, p.border, AppRadii.terminal),
     ) {
         // 头部：语言标签（等宽小写、灰）+ 右侧复制
         Row(
@@ -265,7 +265,8 @@ private fun CodeSurface(code: String, language: String?, style: TextStyle) {
                             copied = false
                         }
                     }
-                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                    .height(32.dp)
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CopyGlyph(tint = labelColor, modifier = Modifier.size(13.dp))
@@ -374,7 +375,7 @@ private fun AutoSizedTable(model: MarkdownComponentModel) {
     val line = p.border
     val headerBg = p.hover
     val bodyBg = p.elevated
-    val shape = RoundedCornerShape(8.dp)
+    val shape = AppRadii.terminal
     val src = model.content
     val style = model.typography.table
     val density = LocalDensity.current

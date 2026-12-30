@@ -49,10 +49,11 @@ val LightTerminalColors = TerminalColors(
     accent = Color(0xFF0E7490),
     accentSoft = Color(0xFF0891B2),
     onAccent = Color(0xFFFFFFFF),
-    ok = Color(0xFF16A34A),
-    warn = Color(0xFFCA8A04),
+    // 语义色按白底 WCAG AA（≥4.5:1）取值：ok/warn 取 700 档，避免 11sp 小字发虚
+    ok = Color(0xFF15803D),
+    warn = Color(0xFFA16207),
     err = Color(0xFFDC2626),
-    blue = Color(0xFF2563EB),
+    blue = Color(0xFF1D4ED8),
 )
 
 /** 默认浅色色板 */
@@ -72,7 +73,9 @@ val HairLine = LightTerminalColors.border
 val SettingsBg = LightTerminalColors.background
 val FieldBg = LightTerminalColors.hover
 val CodeBg = LightTerminalColors.elevated
-val UserBubbleBg = Color(0xFFE8EEFC)
+/** 用户气泡：accent 稀释到白底（≈8%）的浅青底 + 同色系描边，与终端强调色保持一致 */
+val UserBubbleBg = Color(0xFFE8F3F5)
+val UserBubbleBorder = Color(0xFFD2E5E9)
 
 // ---------- 设置页图标瓦片 / 标签用的强调色板 ----------
 /**

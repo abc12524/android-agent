@@ -91,7 +91,7 @@ internal fun ToolCallCard(
                         "详情",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.5.sp,
-                        color = p.faint,
+                        color = p.muted,
                     )
                 }
                 // 工具条目：参数 / 结果分区预览（20 行截断，点整卡看详情）
