@@ -104,7 +104,11 @@ class DeepSeekClient {
         val temperature: Double = 0.7,
         @SerializedName("max_tokens")
         val maxTokens: Int = 4096,
-        val stream: Boolean = false
+        val stream: Boolean = false,
+        // 流式请求显式要求末尾返回 usage（DeepSeek/OpenAI 兼容：stream_options.include_usage），
+        // 否则用量卡和缓存命中统计会全部缺失。
+        @SerializedName("stream_options")
+        val streamOptions: Map<String, Boolean>? = if (stream) mapOf("include_usage" to true) else null
     )
 
     data class ChatResponse(
@@ -376,7 +380,8 @@ class DeepSeekClient {
             var contentBuffer = StringBuilder()
             var reasoningBuffer = StringBuilder()
             var finalUsage: Usage? = null
-            var doneSent = false
+            var finalFinishReason: String? = null
+            var sawFinish = false
 
             while (reader.readLine().also { line = it } != null) {
                 val ln = line ?: continue
@@ -388,13 +393,13 @@ class DeepSeekClient {
 
                 try {
                     val json = JsonParser.parseString(data).asJsonObject
+                    // 先解析 usage：可能在 choices 之后、也可能与 finish_reason 同块或独立末块
+                    val usageObj = json.optObj("usage")
+                    if (usageObj != null) {
+                        finalUsage = parseUsage(usageObj)
+                    }
                     val choices = json.optArr("choices")
                     if (choices == null || choices.size() == 0) {
-                        // usage 可能在最后一个非 choices 块中
-                        val usageObj = json.optObj("usage")
-                        if (usageObj != null) {
-                            finalUsage = parseUsage(usageObj)
-                        }
                         continue
                     }
 
@@ -446,39 +451,11 @@ class DeepSeekClient {
                             }
                         }
 
-                        // finish_reason — 该 choice 结束
+                        // finish_reason：只记录结束状态，等流读完（usage 末块可能在其后）再统一发 Done
                         if (finishReason != null) {
-                            val fullContent = contentBuffer.toString()
-                            val fullReasoning = reasoningBuffer.toString()
-
-                            val toolCalls = if (currentToolCalls.isNotEmpty()) {
-                                currentToolCalls.entries.sortedBy { it.key }.map { (_, tcData) ->
-                                    ToolCall(
-                                        id = tcData["id"] as? String ?: "",
-                                        type = tcData["type"] as? String ?: "function",
-                                        function = ToolFunction(
-                                            name = tcData["name"] as? String ?: "",
-                                            arguments = tcData["arguments"] as? String ?: ""
-                                        )
-                                    )
-                                }
-                            } else null
-
-                            doneSent = true
-                            trySend(StreamEvent.Done(
-                                content = fullContent,
-                                reasoningContent = fullReasoning,
-                                toolCalls = toolCalls,
-                                finishReason = finishReason,
-                                usage = finalUsage
-                            ))
+                            finalFinishReason = finishReason
+                            sawFinish = true
                         }
-                    }
-
-                    // 尝试解析 usage（可能在 choices 之后的行）
-                    val usageObj = json.optObj("usage")
-                    if (usageObj != null) {
-                        finalUsage = parseUsage(usageObj)
                     }
 
                 } catch (_: Exception) {
@@ -486,27 +463,27 @@ class DeepSeekClient {
                 }
             }
 
-            // 流正常结束 — 如果 finish_reason 未触发（某些 API 变体），兜底发送 Done
-            if (!doneSent) {
-                trySend(StreamEvent.Done(
-                    content = contentBuffer.toString(),
-                    reasoningContent = reasoningBuffer.toString().ifEmpty { null },
-                    toolCalls = if (currentToolCalls.isNotEmpty()) {
-                        currentToolCalls.entries.sortedBy { it.key }.map { (_, tcData) ->
-                            DeepSeekClient.ToolCall(
-                                id = tcData["id"] as? String ?: "",
-                                type = tcData["type"] as? String ?: "function",
-                                function = DeepSeekClient.ToolFunction(
-                                    name = tcData["name"] as? String ?: "",
-                                    arguments = tcData["arguments"] as? String ?: ""
-                                )
-                            )
-                        }
-                    } else null,
-                    finishReason = "stop",
-                    usage = finalUsage
-                ))
-            }
+            // 流正常结束：统一发送一次 Done（带完整 usage，即使 usage 块在 finish_reason 之后）
+            val toolCalls = if (currentToolCalls.isNotEmpty()) {
+                currentToolCalls.entries.sortedBy { it.key }.map { (_, tcData) ->
+                    ToolCall(
+                        id = tcData["id"] as? String ?: "",
+                        type = tcData["type"] as? String ?: "function",
+                        function = ToolFunction(
+                            name = tcData["name"] as? String ?: "",
+                            arguments = tcData["arguments"] as? String ?: ""
+                        )
+                    )
+                }
+            } else null
+
+            trySend(StreamEvent.Done(
+                content = contentBuffer.toString(),
+                reasoningContent = reasoningBuffer.toString().ifEmpty { null },
+                toolCalls = toolCalls,
+                finishReason = finalFinishReason ?: "stop",
+                usage = finalUsage
+            ))
             reader.close()
         } catch (e: IOException) {
             trySend(StreamEvent.Error(Exception("网络错误: ${e.message}")))
